@@ -1,0 +1,9 @@
+.git
+.gradle
+build
+.runtime
+.venv
+.env
+verification
+__pycache__
+*.pyc
