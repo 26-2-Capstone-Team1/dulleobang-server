@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "둘러방 API",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "description": "둘러방 계정, 매물, 촬영 및 자산의 API 계약."
   },
   "servers": [
@@ -11,7 +11,7 @@
       "description": "운영 예시"
     },
     {
-      "url": "http://127.0.0.1:8000/api/v1",
+      "url": "http://127.0.0.1:8080/api/v1",
       "description": "로컬 개발"
     }
   ],
@@ -1820,7 +1820,7 @@
       "post": {
         "operationId": "createUploadSession",
         "summary": "업로드 세션 생성",
-        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~1000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~20, 인증사진1. 최대파일3003,세션5GiB. 서명PUT은binary원문.",
+        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~1000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일3003,세션5GiB. 서명PUT은binary원문.",
         "tags": [
           "파일·촬영"
         ],
@@ -8429,6 +8429,128 @@
           }
         }
       }
+    },
+    "/listings/{listingId}/captures/zip": {
+      "post": {
+        "operationId": "submitRoomCaptureZip",
+        "summary": "실내 촬영 ZIP 직접 제출",
+        "description": "ARKit room 촬영 ZIP 원문을 application/zip으로 전송. 서버가 파일 검증, floor/heading 정규화, manifest/RoomPlanStructure 변환 후 원자적으로 Capture/Job/outbox 생성. 동일 ZIP+Idempotency-Key는 재생. 원본 ZIP도 워커에 제공. 최대 압축2GiB/해제5GiB/7000항목. multipart/form-data는 받지 않음.",
+        "tags": [
+          "파일·촬영"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "실내 촬영 제출 성공",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureAccepted"
+                },
+                "example": {
+                  "captureId": "00000000-0000-4000-8000-000000000040",
+                  "jobId": "00000000-0000-4000-8000-000000000050",
+                  "status": "QUEUED",
+                  "pollAfterSeconds": 3
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-authorization": "매물 소유자",
+        "parameters": [
+          {
+            "name": "listingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
+            },
+            "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
+            },
+            "description": "요청별 UUID. 24시간 보관. 동일 사용자·method·path·key의 동일 body 재전송은 원 응답 재생."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8776,7 +8898,8 @@
               "image/png",
               "application/json",
               "model/gltf-binary",
-              "application/octet-stream"
+              "application/octet-stream",
+              "application/zip"
             ],
             "description": ""
           },
@@ -8803,7 +8926,8 @@
               "DEPTH_PNG_U16_MM_V1",
               "CONFIDENCE_PNG_U8_V1",
               "ROOMPLAN_JSON",
-              "ROOMPLAN_STRUCTURE_V1"
+              "ROOMPLAN_STRUCTURE_V1",
+              "CAPTURE_ZIP_V1"
             ],
             "description": ""
           },
@@ -9496,7 +9620,7 @@
       },
       "ListingPatch": {
         "type": "object",
-        "description": "매물 소유자만 If-Match로 수정. price/location은 전체 객체 교체. 사진 최대20장. 읽기 전용 필드 금지.",
+        "description": "매물 소유자만 If-Match로 수정. price/location은 전체 객체 교체. 사진 최대30장. 읽기 전용 필드 금지.",
         "properties": {
           "title": {
             "type": "string",
@@ -9568,7 +9692,7 @@
               "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
             },
             "minItems": 0,
-            "maxItems": 20,
+            "maxItems": 30,
             "description": "",
             "uniqueItems": true
           },
@@ -9737,7 +9861,7 @@
               "$ref": "#/components/schemas/AssetRef"
             },
             "minItems": 0,
-            "maxItems": 20,
+            "maxItems": 30,
             "description": ""
           },
           "currentSpaceVersion": {
@@ -10204,7 +10328,7 @@
       },
       "UploadSessionCreate": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~20; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "purpose": {
             "type": "string",
@@ -10430,7 +10554,7 @@
       },
       "UploadSession": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~20; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "uploadSessionId": {
             "type": "string",
@@ -11200,6 +11324,9 @@
             },
             "minItems": 0,
             "maxItems": 2002
+          },
+          "archiveAsset": {
+            "$ref": "#/components/schemas/AssetRef"
           }
         },
         "required": [
@@ -11559,6 +11686,15 @@
             },
             "minItems": 16,
             "maxItems": 16
+          },
+          "captureToWorld": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 16,
+            "maxItems": 16,
+            "description": "원본 촬영 AR 월드→정규화 API 월드 강체변환(열 우선). 이미 변환된 cameraToWorld와 정규화 구조에 중복 적용하지 않음. 원본 ZIP 기반 AI 결과 변환에 사용."
           }
         },
         "required": [
@@ -15114,6 +15250,10 @@
                 "type": "null"
               }
             ]
+          },
+          "archive": {
+            "$ref": "#/components/schemas/DownloadGrant",
+            "description": "ZIP 촬영에서 원본 ZIP 다운로드. meta/poses/depth/RoomPlan/USDZ/미리보기 보존. 정규화 manifest의 roomPlanToWorld를 원본 RoomPlan에 한 번 적용."
           }
         },
         "required": [
@@ -16671,7 +16811,7 @@
             "$ref": "#/components/schemas/Transform"
           },
           "dimensions": {
-            "$ref": "#/components/schemas/Dimensions"
+            "$ref": "#/components/schemas/RoomPlanSurfaceDimensions"
           }
         },
         "required": [
@@ -17690,6 +17830,43 @@
               "nextCursor": null,
               "hasNext": false
             }
+          }
+        ]
+      },
+      "RoomPlanSurfaceDimensions": {
+        "type": "object",
+        "description": "RoomPlan 표면의 원본 치수. 추정 두께를 임의로 생성하지 않음.",
+        "properties": {
+          "width": {
+            "type": "number",
+            "description": "미터. 0보다 크고 1000 이하.",
+            "minimum": 0.001,
+            "maximum": 1000
+          },
+          "height": {
+            "type": "number",
+            "description": "미터. 0보다 크고 1000 이하.",
+            "minimum": 0.001,
+            "maximum": 1000
+          },
+          "depth": {
+            "type": "number",
+            "description": "측정 표면은 두께 0 허용. 물리 충돌 mesh 두께를 뜻하지 않음.",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "depth"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "width": 1,
+            "height": 1,
+            "depth": 0
           }
         ]
       }
