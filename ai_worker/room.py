@@ -27,6 +27,7 @@ MIN_ROOM_FRAMES = 30
 MAX_ROOM_FRAMES = 6000
 MAX_ROOM_ZIP_ENTRIES = 20_000
 ROOM_ENGINE_TIMEOUT_SECONDS = 5 * 60 * 60 - 100
+STALE_WORK_AGE_SECONDS = 12 * 60 * 60
 
 
 @contextmanager
@@ -53,7 +54,7 @@ def enough_space(root, size, art_root=None):
 
 
 def remove_stale(root, now=None):
-    cutoff = (time.time() if now is None else now) - 6 * 3600
+    cutoff = (time.time() if now is None else now) - STALE_WORK_AGE_SECONDS
     for folder in root.iterdir():
         if folder.is_symlink() or not folder.is_dir():
             continue

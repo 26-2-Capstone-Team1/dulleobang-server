@@ -128,14 +128,19 @@ class ChunkInputTest(unittest.TestCase):
     def test_disk_and_stale_folders(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            old, fresh = root / str(uuid4()), root / str(uuid4())
-            old.mkdir()
-            fresh.mkdir()
+            old, recent, active = (root / str(uuid4()) for _ in range(3))
+            for folder in (old, recent, active):
+                folder.mkdir()
             now = room.time.time()
-            os.utime(old, (now - 21_601, now - 21_601))
+            marker = active / ".active"
+            marker.touch()
+            for folder in (old, active):
+                os.utime(folder, (now - 43_201, now - 43_201))
+            os.utime(recent, (now - 25_200, now - 25_200))
             room.remove_stale(root, now)
             self.assertFalse(old.exists())
-            self.assertTrue(fresh.exists())
+            self.assertTrue(recent.exists())
+            self.assertTrue(active.exists())
             self.assertFalse(room.enough_space(root, 100, root / "unmounted"))
             with patch.object(room.shutil, "disk_usage", return_value=SimpleNamespace(free=49)):
                 self.assertFalse(room.enough_space(root, 10))
