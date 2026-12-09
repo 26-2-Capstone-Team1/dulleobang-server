@@ -21,7 +21,7 @@ class ChunkInputTest(unittest.TestCase):
         self.session = str(uuid4())
         self.data = b"capture data"
         self.part = {"index": 0, "byteSize": len(self.data), "sha256": hashlib.sha256(self.data).hexdigest()}
-        self.manifest = {"sessionId": self.session, "chunkCount": 1, "frameCount": 3813, "chunks": [self.part]}
+        self.manifest = {"sessionId": self.session, "chunkCount": 1, "frameCount": 2000, "chunks": [self.part]}
 
     def test_manifest_rejects_missing_or_unordered_chunks(self):
         self.assertEqual(room.manifest_for({"captureSession": self.manifest}), self.manifest)
@@ -75,6 +75,8 @@ class ChunkInputTest(unittest.TestCase):
         steps = []
 
         def engine(*_args, command, **_kwargs):
+            self.assertGreater(_kwargs["timeout"], 0)
+            self.assertLessEqual(_kwargs["timeout"], 2 * 60 * 60 - 100)
             steps.append(command[2])
             if command[2] == "dulleobang_ai.capture":
                 manifest_file = Path(command[command.index("--session") + 1])
@@ -102,9 +104,9 @@ class ChunkInputTest(unittest.TestCase):
                     if failure:
                         with patch("ai_worker.pr2.convert_export", side_effect=ValueError("bad export")):
                             with self.assertRaises(ValueError):
-                                room.run_attempt(args, client, directory, directory / "output", room.time.monotonic())
+                                room.run_attempt(args, client, directory, directory / "output", room.time.monotonic() - 3 * 60 * 60)
                     else:
-                        room.run_attempt(args, client, directory, directory / "output", room.time.monotonic())
+                        room.run_attempt(args, client, directory, directory / "output", room.time.monotonic() - 3 * 60 * 60)
                 middle = [] if failure else ["convert", "publish"]
                 self.assertEqual(steps, ["dulleobang_ai.capture", "dulleobang_ai.run_room", *middle, "--clean"])
                 self.assertEqual((directory.parent / "chunks").exists(), failure)

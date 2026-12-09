@@ -28,7 +28,7 @@ public class JobLeaseService {
     if (!Set.of("QUEUED", "RETRY_WAIT").contains(job.status())
         || job.dueAt().isAfter(now)
         || (job.status().equals("QUEUED")
-            && !job.createdAt().plus(JobTiming.QUEUE_LIMIT).isAfter(now))
+            && !job.createdAt().plus(JobTiming.queueLimit(job.type())).isAfter(now))
         || job.attempt() >= 3) throw new ApiException(409, "JOB_NOT_CLAIMABLE");
     byte[] bytes = new byte[48];
     random.nextBytes(bytes);
@@ -44,7 +44,7 @@ public class JobLeaseService {
         || !Objects.equals(job.leaseHash(), digest(lease))
         || job.leaseExpiresAt() == null
         || !job.leaseExpiresAt().isAfter(now)
-        || !job.attemptStartedAt().plus(JobTiming.ATTEMPT_LIMIT).isAfter(now))
+        || !job.attemptStartedAt().plus(JobTiming.attemptLimit(job.type())).isAfter(now))
       throw new ApiException(409, "JOB_LEASE_LOST");
   }
 
@@ -52,7 +52,7 @@ public class JobLeaseService {
     if (progress < job.progress()) throw new ApiException(422, "PROGRESS_REGRESSION");
     var now = clock.instant();
     var renewal = now.plus(JobTiming.WORKER_LEASE);
-    var deadline = job.attemptStartedAt().plus(JobTiming.ATTEMPT_LIMIT);
+    var deadline = job.attemptStartedAt().plus(JobTiming.attemptLimit(job.type()));
     var expires = renewal.isBefore(deadline) ? renewal : deadline;
     repository.heartbeat(job.id(), progress, stage, expires, now);
     return expires;

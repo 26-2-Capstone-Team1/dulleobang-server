@@ -219,6 +219,23 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0], calls[1])
 
+    def test_callbacks_get_a_new_token_during_long_attempts(self):
+        tokens = Mock(side_effect=["initial-token", "renewed-token"])
+        sent = []
+
+        def handle(request):
+            sent.append(request.headers["Authorization"])
+            self.assertEqual(request.headers["X-Job-Lease-Token"], ASSIGNMENT["leaseToken"])
+            return httpx.Response(200, json={})
+
+        with WorkerClient("https://backend.example.test", tokens, "test-worker") as client:
+            client.http.close()
+            client.http = httpx.Client(transport=httpx.MockTransport(handle))
+            client.assignment = ASSIGNMENT
+            client.heartbeat()
+            client.complete({"type": JOB_TYPE})
+        self.assertEqual(sent, ["Bearer initial-token", "Bearer renewed-token"])
+
     def test_room_bundle_binding_is_unchanged(self):
         result = {"type": JOB_TYPE, "bundle": {"meshSource": {"objectAssets": []}}}
         refs = {key: {"fileId": key} for key in ("SCENE", "GEOMETRY", "COLLISION", "room", "room-collision")}
@@ -248,7 +265,9 @@ class FurnitureEngineTest(unittest.TestCase):
             run.assert_not_called()
             args.types = runner.SUPPORTED
             runner.process_queue(args)
-            run.assert_called_once_with(args, JOB_ID, "worker-token")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[:2], (args, JOB_ID))
+            self.assertEqual(run.call_args.args[2](), "worker-token")
 
     def test_downloads_and_checks_capture_before_invoking_adapter(self):
         raw = b"fixture-capture"

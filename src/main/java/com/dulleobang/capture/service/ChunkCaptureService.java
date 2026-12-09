@@ -101,7 +101,7 @@ public class ChunkCaptureService {
     if (session.cancelReason() != null) body.put("cancelReason", session.cancelReason());
     body.put("maxChunkBytes", MAX_CHUNK_BYTES);
     body.put("maxChunks", MAX_CHUNKS);
-    body.put("maxFrameCount", MAX_ROOM_FRAMES);
+    body.put("maxFrameCount", MAX_CAPTURE_SESSION_FRAMES);
     body.put("maxSessionBytes", MAX_SESSION_BYTES);
     body.put("expiresAt", ApiTime.format(session.updated().plus(Duration.ofDays(1))));
     body.put(
@@ -266,7 +266,7 @@ public class ChunkCaptureService {
           if (form.chunkCount() < 1
               || form.chunkCount() > MAX_CHUNKS
               || form.frameCount() < MIN_ROOM_FRAMES
-              || form.frameCount() > MAX_ROOM_FRAMES
+              || form.frameCount() > MAX_CAPTURE_SESSION_FRAMES
               || form.chunks() == null
               || form.chunks().size() != form.chunkCount())
             throw new ApiException(422, "VALIDATION_FAILED");

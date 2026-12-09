@@ -46,10 +46,12 @@ public class JobArtifactRepository {
         jdbc.queryForObject(
             "SELECT EXISTS(SELECT 1 FROM assets a JOIN ai_jobs j ON j.job_id=a.job_id WHERE"
                 + " a.file_id=? AND a.attempt_no=j.attempt_no AND j.status='RUNNING' AND"
-                + " j.lease_expires_at>? AND j.attempt_started_at>?)",
+                + " j.lease_expires_at>? AND j.attempt_started_at>"
+                + " CASE WHEN j.type='ROOM_RECONSTRUCTION' THEN ?::timestamptz ELSE ?::timestamptz END)",
             Boolean.class,
             file,
             java.sql.Timestamp.from(now),
+            java.sql.Timestamp.from(now.minus(JobTiming.ROOM_ATTEMPT_LIMIT)),
             java.sql.Timestamp.from(now.minus(JobTiming.ATTEMPT_LIMIT))));
   }
 

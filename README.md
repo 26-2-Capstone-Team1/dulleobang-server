@@ -57,12 +57,14 @@ python -m unittest discover -s tests
 구버전 앱은 `POST /api/listings/{id}/captures`로 ZIP 하나를 올릴 수 있습니다. 방 촬영은 30–6,000프레임이고, 기존 방 ZIP은 압축 파일 3 GiB, 항목 20,000개, 압축 해제 후 5 GiB까지 받습니다.
 
 1. 매물 등록 전에 촬영할 때는 `POST /api/listings/drafts`에 UUID `Idempotency-Key`를 보냅니다. 201과 `{listingId, status:"DRAFT"}`를 받습니다. 상세 입력을 저장하기 전에는 이 ID로 초안을 직접 엽니다. 촬영 뒤 `PATCH /api/listings/{id}`와 최신 `If-Match`로 정보를 채우고, `PUT /api/listings/{id}/publication`에서 공개합니다. 공개 시 위치, 가격, 전용면적, 옵션, 방 유형과 기존 공개 요건을 검사합니다.
-2. `POST /api/listings/{id}/capture-sessions`에 UUID `Idempotency-Key`를 보냅니다. `sessionId`와 응답의 상한을 저장합니다. 새 세션을 열면 같은 매물의 이전 OPEN 세션을 `REPLACED` 사유로 취소합니다.
+2. `POST /api/listings/{id}/capture-sessions`에 UUID `Idempotency-Key`를 보냅니다. `sessionId`와 응답의 상한을 저장합니다. 새 세션은 방 촬영 30–2,000프레임을 받습니다. 새 세션을 열면 같은 매물의 이전 OPEN 세션을 `REPLACED` 사유로 취소합니다.
 3. `POST .../{sid}/chunks/{index}`에 `{byteSize, sha256, crc32c}`를 보냅니다. 번호는 0부터 시작하며 묶음당 128 MiB, 60개, 촬영당 6 GB까지입니다. `sha256`은 소문자 16진수 64자리, `crc32c`는 빅엔디언 4바이트의 표준 Base64입니다. 응답의 `url`은 백엔드가 시작한 GCS resumable session URI입니다. 앱은 해당 주소로 PUT을 보내고, 전송이 끊기면 같은 주소의 수신 범위를 확인해 이어서 보냅니다. URI는 앱에서 보관합니다. GCS의 최대 7일 수명과 별도로 촬영 세션은 24시간 동안 활동이 없으면 만료됩니다.
 4. GCS 업로드가 끝나면 `PUT .../{sid}/chunks/{index}/complete`를 호출합니다. 백엔드는 바이트를 다시 읽지 않고 GCS 객체의 크기와 CRC32C를 비교합니다. 다르면 해당 객체 세대를 삭제하고 422를 반환합니다. 이미 업로드된 묶음에 새 URI를 요청해 `CAPTURE_CHUNK_ALREADY_UPLOADED`가 오면 완료를 호출합니다. `GET .../{sid}`의 `chunks`는 검증 완료된 목록입니다.
 5. `POST .../{sid}/complete`에 `{chunkCount, frameCount, chunks:[{index, sha256}]}`를 보냅니다. 접수된 요청은 작업 ID를 돌려주고, 누락 시 409와 `missingChunks`를 반환합니다. `DELETE .../{sid}`로 업로드를 취소할 수 있습니다.
 
-업로드 요청의 409는 `UPLOAD_SESSION_CANCELLED`, `CAPTURE_SUPERSEDED`, `CAPTURE_CHUNK_CONFLICT`로 구분합니다. 이어 찍기는 재위치화에 성공한 경우에만 사용하고, 마지막 묶음의 `meta.json`에 `"resumed": [{"atFrame": 1840}]`처럼 각 재개 지점의 첫 프레임 ID를 오름차순으로 넣습니다. 워커는 각 ZIP의 SHA-256과 합친 촬영의 재개 지점을 검사합니다. 손상됐거나 유효하지 않은 촬영은 `INVALID_CAPTURE`로 실패하고 다시 촬영하도록 안내합니다.
+업로드 요청의 409는 `UPLOAD_SESSION_CANCELLED`, `CAPTURE_SUPERSEDED`, `CAPTURE_CHUNK_CONFLICT`로 구분합니다. 이어 찍기는 재위치화에 성공한 경우에만 사용하고, 마지막 묶음의 `meta.json`에 `"resumed": [{"atFrame": 1840}]`처럼 각 재개 지점의 첫 프레임 ID를 오름차순으로 넣습니다. GPU 워커는 각 ZIP의 SHA-256을 검사한 뒤 `merge_chunks`로 촬영 폴더를 만듭니다. 워커와 AI 검증 단계에서 프레임 번호, 타임스탬프 순서, 프레임 수와 재개 지점을 확인합니다. 손상됐거나 유효하지 않은 촬영은 `INVALID_CAPTURE`로 실패하고 다시 촬영하도록 안내합니다.
+
+방 복원은 최초 대기 8시간, 시도당 실행 및 결과 업로드 5시간까지 허용합니다. 가구 복원과 가구 제거는 최초 대기 3시간과 시도당 2시간을 적용합니다.
 
 새 촬영이 완료될 때까지 직전 공간을 유지합니다. 가장 늦게 연 세션만 공간을 새 버전으로 반영하고, 앞서 연 세션이 나중에 끝나면 `SUPERSEDED`로 기록합니다. 사용 중인 원본에는 임시 보관을 적용합니다. 시간 단위로 취소 및 만료 세션과, 끝난 지 하루가 지난 원본을 정리합니다. 이전 공간은 하나를 보존하고, 그보다 오래된 결과는 다른 공간 또는 입주 예상에 쓰이고 있는지 검사한 뒤 정리합니다. 서명 URL이 만료되면 공간 또는 에셋 API에서 갱신된 URL을 받습니다. 기존 ZIP 경로에서 만드는 핫클립은 계속 제공됩니다.
 

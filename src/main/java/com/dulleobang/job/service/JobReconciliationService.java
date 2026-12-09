@@ -38,14 +38,14 @@ public class JobReconciliationService {
     }
     if (job.status().equals("RUNNING")
         && (!job.leaseExpiresAt().isAfter(now)
-            || !job.attemptStartedAt().plus(JobTiming.ATTEMPT_LIMIT).isAfter(now)))
+            || !job.attemptStartedAt().plus(JobTiming.attemptLimit(job.type())).isAfter(now)))
       commands.fail(job, "WORKER_TIMEOUT", "AI worker lease expired.");
     else if (job.status().equals("QUEUED")
-        && !job.createdAt().plus(JobTiming.QUEUE_LIMIT).isAfter(now)) {
+        && !job.createdAt().plus(JobTiming.queueLimit(job.type())).isAfter(now)) {
       jobs.fail(
           job.id(),
           "INTERNAL_ERROR",
-          "AI queue wait exceeded " + JobTiming.QUEUE_LIMIT.toMinutes() + " minutes.",
+          "AI queue wait exceeded " + JobTiming.queueLimit(job.type()).toMinutes() + " minutes.",
           true,
           false,
           now,

@@ -6555,7 +6555,7 @@
           "frameCount": {
             "type": "integer",
             "minimum": 30,
-            "maximum": 6000
+            "maximum": 2000
           },
           "chunks": {
             "type": "array",
@@ -6674,7 +6674,7 @@
           },
           "maxFrameCount": {
             "type": "integer",
-            "const": 6000
+            "const": 2000
           },
           "cancelReason": {
             "type": "string",

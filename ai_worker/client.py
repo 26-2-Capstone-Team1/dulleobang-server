@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from typing import Callable
 from uuid import uuid4
 
 import httpx
@@ -12,12 +13,11 @@ from .failures import LEASE_CONFLICTS, problem_code, retryable_status
 
 
 class WorkerClient:
-    def __init__(self, base_url, token, worker_id):
+    def __init__(self, base_url, token: str | Callable[[], str], worker_id):
         self.base = base_url.rstrip("/") + "/api/v1"
         self.worker_id = worker_id
-        self.http = httpx.Client(
-            headers={"Authorization": "Bearer " + token}, timeout=60, follow_redirects=False
-        )
+        self.token = token
+        self.http = httpx.Client(timeout=60, follow_redirects=False)
         self.assignment = None
         self.lost = threading.Event()
         self._stop = threading.Event()
@@ -38,13 +38,17 @@ class WorkerClient:
     def __exit__(self, *args):
         self.close()
 
+    def auth_header(self):
+        token = self.token() if callable(self.token) else self.token
+        return {"Authorization": "Bearer " + token}
+
     def request(self, action, data):
         if self.lost.is_set():
             raise RuntimeError("Worker lease was lost; discard this attempt's output.")
         response = self.http.post(
             self.base + "/internal/ai-jobs/" + self.assignment["jobId"] + "/" + action,
             json=data,
-            headers={"X-Job-Lease-Token": self.assignment["leaseToken"]},
+            headers={**self.auth_header(), "X-Job-Lease-Token": self.assignment["leaseToken"]},
         )
         if response.is_error:
             status, code = response.status_code, problem_code(response)
@@ -58,7 +62,9 @@ class WorkerClient:
         if self.assignment:
             raise RuntimeError("Use one WorkerClient per job.")
         response = self.http.post(
-            self.base + "/internal/ai-jobs/" + job_id + "/claim", json={"workerId": self.worker_id}
+            self.base + "/internal/ai-jobs/" + job_id + "/claim",
+            json={"workerId": self.worker_id},
+            headers=self.auth_header(),
         )
         response.raise_for_status()
         self.assignment = response.json()

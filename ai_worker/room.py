@@ -17,7 +17,7 @@ import zipfile
 import httpx
 
 from .engine import download, extract
-from .execution import ENGINE_TIMEOUT_SECONDS, run_engine
+from .execution import run_engine
 from .failures import EngineDependencyError, InvalidCapture, InvalidEngineData, retryable_status
 from .publication import publish
 
@@ -26,6 +26,7 @@ MAX_TOTAL_BYTES = 6_000_000_000
 MIN_ROOM_FRAMES = 30
 MAX_ROOM_FRAMES = 6000
 MAX_ROOM_ZIP_ENTRIES = 20_000
+ROOM_ENGINE_TIMEOUT_SECONDS = 5 * 60 * 60 - 100
 
 
 @contextmanager
@@ -225,13 +226,13 @@ def run_attempt(args, client, directory, output, started):
         activity.touch()
         if client.lost.is_set():
             raise EngineDependencyError("Room job lease expired")
-        if time.monotonic() - started > ENGINE_TIMEOUT_SECONDS:
+        if time.monotonic() - started >= ROOM_ENGINE_TIMEOUT_SECONDS:
             raise TimeoutError("Room reconstruction exceeded its execution window")
 
     def run(tail, label):
         check()
         run_engine(environment,directory/f"{label}.log",client.lost,
-                   timeout=ENGINE_TIMEOUT_SECONDS-(time.monotonic()-started),
+                   timeout=ROOM_ENGINE_TIMEOUT_SECONDS-(time.monotonic()-started),
                    tick=check, command=[sys.executable,*tail], cwd=repo, ai_codes=True)
 
     with capture_lock(directory.parent.parent / (directory.parent.name + ".lock")):

@@ -11,10 +11,15 @@ import com.dulleobang.common.json.StrictJson;
 import com.dulleobang.infrastructure.capture.CaptureZipReader;
 import com.dulleobang.infrastructure.storage.GcsClient;
 import com.dulleobang.infrastructure.storage.GcsCredentials;
+import com.dulleobang.job.mapper.ArtifactMapper;
+import com.dulleobang.job.repository.JobArtifactRepository;
 import com.dulleobang.job.repository.JobRepository;
+import com.dulleobang.job.repository.WorkerQueueRepository;
 import com.dulleobang.job.service.JobAccessService;
 import com.dulleobang.job.service.JobInputService;
+import com.dulleobang.job.service.JobLeaseService;
 import com.dulleobang.space.repository.SpaceResultRepository;
+import com.dulleobang.upload.repository.UploadRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.*;
@@ -22,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
@@ -30,6 +36,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -41,7 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class ChunkCaptureProbe {
   private static final String HASH = "a".repeat(64);
   private static final String OTHER = "b".repeat(64);
-  private static final int FRAME_COUNT = 3813;
+  private static final int FRAME_COUNT = 2000;
+  private static final int LEGACY_FRAME_COUNT = 3813;
   private static final String CRC = "AAAAAA==";
   private static final String OTHER_CRC = "AAAAAQ==";
   private static final String RESERVE =
@@ -170,7 +178,9 @@ public final class ChunkCaptureProbe {
   }
 
   String start(String path, String key) throws Exception {
-    return call("POST", path, token, null, key).expect(201).path("sessionId").asText();
+    var response = call("POST", path, token, null, key).expect(201);
+    require(response.path("maxFrameCount").asInt() == FRAME_COUNT, "wrong session frame limit");
+    return response.path("sessionId").asText();
   }
 
   UUID finish(String path, FakeGcs gcs) throws Exception {
@@ -225,7 +235,7 @@ public final class ChunkCaptureProbe {
             .equals("CAPTURE_CHUNK_CONFLICT"),
         "hash conflict was not identified");
     call("POST", original + "/chunks/0", RESERVE.replace(CRC, OTHER_CRC)).expect(409);
-    call("POST", original + "/complete", FINISH.replace("3813", "6001")).expect(422);
+    call("POST", original + "/complete", FINISH.replace("2000", "2001")).expect(422);
     call("PUT", original + "/chunks/0/complete", null).expect(409);
     gcs.objectCrc = OTHER_CRC;
     call("PUT", original + "/chunks/0/complete", null).expect(422);
@@ -428,6 +438,40 @@ public final class ChunkCaptureProbe {
     return UUID.fromString(id);
   }
 
+  void jobDeadlines(ConfigurableApplicationContext context, UUID listing) throws Exception {
+    var db = context.getBean(JdbcTemplate.class);
+    var path = "/api/listings/" + listing + "/capture-sessions";
+    UUID id = finish(path + "/" + start(path, UUID.randomUUID().toString()), context.getBean(FakeGcs.class));
+    var jobs = context.getBean(JobRepository.class);
+    var queue = context.getBean(WorkerQueueRepository.class);
+    var lease = context.getBean(JobLeaseService.class);
+    var artifacts = context.getBean(JobArtifactRepository.class);
+    var now = Instant.now();
+    var earlier = Timestamp.from(now.minus(Duration.ofHours(4)));
+    db.update("UPDATE ai_jobs SET created_at=?,due_at=? WHERE job_id=?", earlier, earlier, id);
+    db.update("INSERT INTO job_queue(job_id,available_at) VALUES (?,?)", id, earlier);
+    require(queue.due(now, 20, true).stream().anyMatch(row -> id.equals(row.get("jobId"))),
+        "four-hour-old room job missing from queue");
+    require(queue.due(now.plus(Duration.ofHours(4)), 20, true).stream()
+        .noneMatch(row -> id.equals(row.get("jobId"))), "eight-hour room job still visible");
+    var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+    tx.executeWithoutResult(status -> {
+      String token = lease.claim(jobs.find(id, true).orElseThrow(), "probe", "probe");
+      db.update("UPDATE ai_jobs SET attempt_started_at=? WHERE job_id=?", earlier, id);
+      var running = jobs.find(id, false).orElseThrow();
+      lease.require(running, "probe", token);
+      var file = ArtifactMapper.file(running, StrictJson.parse(json(Map.of(
+          "clientFileId", UUID.randomUUID(), "role", "SCENE", "contentType", "application/octet-stream",
+          "format", "DULLEOBANG_GS_PLY_V1", "byteSize", 10, "sha256", HASH))), 0, now);
+      context.getBean(UploadRepository.class).add(file);
+      artifacts.link(file.id(), id, running.attempt());
+      require(artifacts.putAllowed(file.id(), now), "room result rejected after four hours");
+      db.update("UPDATE ai_jobs SET attempt_started_at=? WHERE job_id=?",
+          Timestamp.from(now.minus(Duration.ofHours(5)).minusSeconds(1)), id);
+      require(!artifacts.putAllowed(file.id(), now), "room result accepted after five hours");
+    });
+  }
+
   void fillDraft(JdbcTemplate db) throws Exception {
     UUID id = draft(db);
     String path = "/api/listings/" + id;
@@ -469,7 +513,7 @@ public final class ChunkCaptureProbe {
     var path = Files.createTempFile("dulleobang-room-3813", ".zip");
     try {
       var poses =
-          IntStream.range(0, FRAME_COUNT)
+          IntStream.range(0, LEGACY_FRAME_COUNT)
               .mapToObj(
                   i ->
                       Map.of(
@@ -499,7 +543,7 @@ public final class ChunkCaptureProbe {
               "coordinate",
               "arkit_world; meters; y-up; right-handed",
               "frameCount",
-              FRAME_COUNT,
+              LEGACY_FRAME_COUNT,
               "imageOrientation",
               "sensor_native_landscape (not rotated; K matches the JPG)",
               "createdAt",
@@ -517,13 +561,13 @@ public final class ChunkCaptureProbe {
             "jpeg",
             buffer);
         byte[] image = buffer.toByteArray();
-        for (int index = 0; index < FRAME_COUNT; index++) {
+        for (int index = 0; index < LEGACY_FRAME_COUNT; index++) {
           zipEntry(zip, "frames/" + index + ".jpg", image);
           zipEntry(zip, "extras/" + index + ".txt", new byte[] {1});
         }
       }
       try (var prepared = validator.prepare(path, true)) {
-        require(prepared.files().size() == FRAME_COUNT + 1, "large room ZIP lost frames");
+        require(prepared.files().size() == LEGACY_FRAME_COUNT + 1, "large room ZIP lost frames");
       }
     } finally {
       Files.deleteIfExists(path);
@@ -569,6 +613,7 @@ public final class ChunkCaptureProbe {
           context.getBean(JobAccessService.class),
           new TransactionTemplate(context.getBean(PlatformTransactionManager.class)),
           context.getBean(ChunkCaptureCleanup.class));
+      probe.jobDeadlines(context, listing);
       System.out.println("CHUNK_CAPTURE_PROBE=OK");
     }
   }

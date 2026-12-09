@@ -107,7 +107,7 @@ def process_queue(args):
         if size and not room.enough_space(args.work_root, size, Path(os.environ.get("ART","/data/indoor-ai-poc"))):
             continue
         try:
-            if not run_job(args, job["jobId"], worker_token(args.secret_file, args.worker_id)):
+            if not run_job(args, job["jobId"], lambda: worker_token(args.secret_file, args.worker_id)):
                 continue
         except httpx.HTTPStatusError as error:
             print("Job HTTP status", error.response.status_code, flush=True)

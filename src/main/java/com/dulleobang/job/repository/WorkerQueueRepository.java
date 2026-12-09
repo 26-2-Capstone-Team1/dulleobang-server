@@ -21,7 +21,8 @@ public class WorkerQueueRepository {
             + " capture_sessions s ON s.session_id=j.chunk_session_id LEFT JOIN captures c ON"
             + " c.capture_id=j.capture_id LEFT JOIN assets a ON a.file_id=c.archive_file_id WHERE"
             + " q.available_at<=? AND j.due_at<=? AND j.status IN ('QUEUED','RETRY_WAIT') AND"
-            + " j.attempt_no<3 AND (j.status='RETRY_WAIT' OR j.created_at>?) AND"
+            + " j.attempt_no<3 AND (j.status='RETRY_WAIT' OR j.created_at>"
+            + " CASE WHEN j.type='ROOM_RECONSTRUCTION' THEN ?::timestamptz ELSE ?::timestamptz END) AND"
             + " (j.chunk_session_id IS NULL OR ?) ORDER BY q.available_at,q.job_id LIMIT ?",
         (rs, n) -> {
           var row = new LinkedHashMap<String, Object>();
@@ -36,6 +37,7 @@ public class WorkerQueueRepository {
         },
         java.sql.Timestamp.from(now),
         java.sql.Timestamp.from(now),
+        java.sql.Timestamp.from(now.minus(JobTiming.ROOM_QUEUE_LIMIT)),
         java.sql.Timestamp.from(now.minus(JobTiming.QUEUE_LIMIT)),
         chunked,
         limit);
