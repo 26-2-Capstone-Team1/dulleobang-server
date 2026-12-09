@@ -34,18 +34,43 @@ public class CaptureRepository {
         .findFirst();
   }
 
+  public void createChunked(
+      com.dulleobang.capture.domain.ChunkCapture.Session session, java.time.Instant now) {
+    jdbc.update(
+        """
+        INSERT INTO captures(capture_id,owner_id,listing_id,chunk_session_id,capture_revision,created_at)
+        VALUES(?,?,?,?,?,?)
+        """,
+        session.id(),
+        session.owner(),
+        session.listing(),
+        session.id(),
+        session.revision(),
+        java.sql.Timestamp.from(now));
+  }
+
   public void create(CaptureRecord c) {
+    long revision = 0;
+    if (c.targetType().equals("LISTING")) {
+      revision =
+          jdbc.queryForObject(
+              "UPDATE listings SET capture_revision=capture_revision+1 WHERE listing_id=? RETURNING"
+                  + " capture_revision",
+              Long.class,
+              c.targetId());
+    }
     jdbc.update(
         "INSERT INTO"
-            + " captures(capture_id,owner_id,listing_id,furniture_id,session_id,archive_file_id,created_at)"
-            + " VALUES(?,?,?,?,?,?,?)",
+            + " captures(capture_id,owner_id,listing_id,furniture_id,session_id,archive_file_id,created_at,capture_revision)"
+            + " VALUES(?,?,?,?,?,?,?,?)",
         c.id(),
         c.owner(),
         c.targetType().equals("LISTING") ? c.targetId() : null,
         c.targetType().equals("FURNITURE") ? c.targetId() : null,
         c.session(),
         c.archive(),
-        java.sql.Timestamp.from(c.createdAt()));
+        java.sql.Timestamp.from(c.createdAt()),
+        revision);
   }
 
   public void latest(UUID id, UUID job) {

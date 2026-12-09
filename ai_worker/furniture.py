@@ -12,7 +12,7 @@ import zipfile
 from datetime import datetime
 
 from .execution import ENGINE_TIMEOUT_SECONDS, run_engine
-from .failures import FurnitureFailure, InvalidArtifact, InvalidEngineData
+from .failures import (ENGINE_DEPENDENCY_EXIT, INVALID_ENGINE_DATA_EXIT, FurnitureFailure, InvalidArtifact, InvalidEngineData)
 from .publication import publish
 
 FURNITURE = "FURNITURE_RECONSTRUCTION"
@@ -177,19 +177,23 @@ def write_result(output):
 
 def check_output(repo, output):
     check = subprocess.run(
-        [sys.executable, "-I", str(repo / "scripts/furniture/self_check.py"), str(output)],
+        [sys.executable, "-m", "dulleobang_ai.furniture.export", "self_check", str(output)],
+        cwd=repo, env={**os.environ, "PYTHONPATH":str(repo)},
         capture_output=True, timeout=300, check=False,
     )
     (output / "worker_self_check.json").write_bytes(check.stdout)
-    if check.returncode == 1:
+    if check.returncode in (1,2):
         raise InvalidArtifact("Furniture self-check rejected the result")
+    if check.returncode == 3:
+        raise SystemExit(ENGINE_DEPENDENCY_EXIT)
     check.check_returncode()
 
 
 def run_pipeline(output):
     repo = Path(os.environ["FURNITURE_REPO"])
     process = subprocess.run(
-        ["bash", str(repo / "scripts/furniture/run_furniture.sh")], cwd=output.parent, check=False
+        [sys.executable, "-m", "dulleobang_ai.furniture.pipeline", "pipeline"],
+        cwd=repo, env={**os.environ, "PYTHONPATH":str(repo)}, check=False
     )
     try:
         allowed = {2: PERMANENT_CODES, 3: TRANSIENT_CODES}.get(process.returncode, set())
@@ -197,6 +201,10 @@ def run_pipeline(output):
             report = pipeline_failure(output / "error.json", allowed)
             if report is not None:
                 raise report
+        if process.returncode == 2:
+            raise SystemExit(INVALID_ENGINE_DATA_EXIT)
+        if process.returncode == 3:
+            raise SystemExit(ENGINE_DEPENDENCY_EXIT)
         process.check_returncode()
         check_output(repo, output)
         write_result(output)

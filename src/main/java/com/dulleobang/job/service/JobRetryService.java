@@ -59,6 +59,8 @@ public class JobRetryService {
               || !old.error().path("retryable").asBoolean())
             throw new ApiException(409, "JOB_NOT_RETRYABLE");
           if (old.targetType().equals("LISTING")) targets.owned(actor, "LISTING", old.targetId());
+          if (jobs.chunkSession(old.captureId()) != null)
+            throw new ApiException(409, "CAPTURE_RETAKE_REQUIRED");
           if (old.captureId() != null) {
             var capture = captures.find(old.captureId()).orElseThrow();
             var latest = jobs.find(capture.latestJob(), false).orElseThrow();

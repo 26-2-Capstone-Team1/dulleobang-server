@@ -31,3 +31,8 @@ dulleobang:
   hotclips:
     enabled: ${HOTCLIP_ENABLED:false}
     ffmpeg: ${HOTCLIP_FFMPEG:ffmpeg}
+  gcs:
+    enabled: ${GCS_CAPTURE_ENABLED:false}
+    accept-new-sessions: ${GCS_CAPTURE_SESSIONS_ENABLED:true}
+    bucket: ${GCS_BUCKET:dulleobang-capstone-files}
+    signer: ${GCS_SIGNER_SERVICE_ACCOUNT:}

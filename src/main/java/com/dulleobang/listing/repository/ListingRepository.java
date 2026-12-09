@@ -68,7 +68,8 @@ public class ListingRepository {
         price.put("currency", "KRW");
         fields.put("location", location);
         fields.put("price", price);
-        fields.put("rentalOptions", List.of((String[]) rs.getArray("rental_options").getArray()));
+        var options = rs.getArray("rental_options");
+        if (options != null) fields.put("rentalOptions", List.of((String[]) options.getArray()));
         UUID id = rs.getObject("listing_id", UUID.class),
             owner = rs.getObject("owner_id", UUID.class);
         String status = rs.getString("status");
@@ -117,6 +118,19 @@ public class ListingRepository {
         """,
         Map.of("ids", StrictJson.stringify(ids)),
         mapper);
+  }
+
+  public void createDraft(UUID id, UUID owner, Instant now) {
+    jdbc.update(
+        """
+        INSERT INTO listings (listing_id, owner_id, created_at, updated_at, road_address, latitude,
+            longitude, lease_type, deposit, monthly_rent, exclusive_area, room_type, rental_options)
+        VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+        """,
+        id,
+        owner,
+        java.sql.Timestamp.from(now),
+        java.sql.Timestamp.from(now));
   }
 
   public void create(UUID id, UUID owner, JsonNode fields, Instant now) {

@@ -3,7 +3,7 @@ package com.dulleobang.space.service;
 import com.dulleobang.common.contract.ContractValidator;
 import com.dulleobang.common.exception.ApiException;
 import com.dulleobang.common.json.StrictJson;
-import com.dulleobang.infrastructure.storage.AssetStorage;
+import com.dulleobang.infrastructure.storage.GcsAssetStorage;
 import com.dulleobang.job.domain.JobRecord;
 import com.dulleobang.job.repository.JobArtifactRepository;
 import com.dulleobang.space.validation.*;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 public class ArtifactCheckService {
   private final JobArtifactRepository jobs;
   private final UploadRepository uploads;
-  private final AssetStorage storage;
+  private final GcsAssetStorage storage;
   private final SignedUrlService metadata;
   private final GlbValidator glb;
   private final ContractValidator contracts;
@@ -26,7 +26,7 @@ public class ArtifactCheckService {
   public ArtifactCheckService(
       JobArtifactRepository jobs,
       UploadRepository uploads,
-      AssetStorage storage,
+      GcsAssetStorage storage,
       SignedUrlService metadata,
       GlbValidator glb,
       ContractValidator contracts,
@@ -52,8 +52,9 @@ public class ArtifactCheckService {
     for (var entry : metadata.asset(file).entrySet())
       if (!StrictJson.parse(StrictJson.stringify(entry.getValue()))
           .equals(reference.path(entry.getKey()))) throw new ApiException(422, "INVALID_ARTIFACT");
-    if (!file.stored()) throw new ApiException(409, "UPLOAD_INCOMPLETE");
-    byte[] raw = storage.read(file.sha256(), file.byteSize());
+    if (!file.stored() && storage.location(id).isEmpty())
+      throw new ApiException(409, "UPLOAD_INCOMPLETE");
+    byte[] raw = storage.read(file);
     Set<String> nodes = Set.of();
     if (role.equals("SCENE")) {
       if (file.format().equals("POINT_CLOUD_PLY_V1")) PointCloudValidator.validate(raw);
@@ -74,7 +75,7 @@ public class ArtifactCheckService {
         uploads
             .asset(UUID.fromString(bundle.path("geometryAsset").path("fileId").asText()), false)
             .orElseThrow();
-    var actual = StrictJson.parse(storage.read(file.sha256(), file.byteSize()));
+    var actual = StrictJson.parse(storage.read(file));
     if (!StrictJson.canonical(StrictJson.stringify(actual))
         .equals(StrictJson.canonical(StrictJson.stringify(bundle.path("geometry")))))
       throw new ApiException(422, "GEOMETRY_MISMATCH");

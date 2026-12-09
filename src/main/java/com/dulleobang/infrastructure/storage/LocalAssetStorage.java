@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
+@org.springframework.context.annotation.Primary
 public class LocalAssetStorage implements AssetStorage {
   private final Path objects;
   private final Path staging;

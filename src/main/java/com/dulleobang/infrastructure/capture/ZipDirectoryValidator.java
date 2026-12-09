@@ -9,9 +9,9 @@ import java.util.*;
 public final class ZipDirectoryValidator {
   private ZipDirectoryValidator() {}
 
-  public static void validate(Path path) throws IOException {
+  public static void validate(Path path, boolean room) throws IOException {
     try (var file = new RandomAccessFile(path.toFile(), "r")) {
-      var directory = ZipEndReader.read(file);
+      var directory = ZipEndReader.read(file, room);
       file.seek(directory.offset());
       long expanded = 0;
       var names = new HashSet<String>();

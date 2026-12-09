@@ -27,6 +27,7 @@ public class ListingCommandService {
   private final UploadRepository uploads;
   private final IdempotencyService idempotency;
   private final Clock clock;
+  private final com.dulleobang.capture.service.ChunkCaptureCleanup captureCleanup;
   private final MobileListingInputMapper mobileInput;
   private final ContractValidator contracts;
   private final com.dulleobang.job.service.JobCommandService jobs;
@@ -41,7 +42,8 @@ public class ListingCommandService {
       Clock clock,
       MobileListingInputMapper mobileInput,
       ContractValidator contracts,
-      com.dulleobang.job.service.JobCommandService jobs) {
+      com.dulleobang.job.service.JobCommandService jobs,
+      com.dulleobang.capture.service.ChunkCaptureCleanup captureCleanup) {
     this.repository = repository;
     this.access = access;
     this.fields = fields;
@@ -49,9 +51,27 @@ public class ListingCommandService {
     this.uploads = uploads;
     this.idempotency = idempotency;
     this.clock = clock;
+    this.captureCleanup = captureCleanup;
     this.mobileInput = mobileInput;
     this.contracts = contracts;
     this.jobs = jobs;
+  }
+
+  public StoredResponse createDraft(UUID actor, String key) {
+    return idempotency.execute(
+        actor.toString(),
+        "POST",
+        "/api/listings/drafts",
+        key,
+        "{}",
+        () -> {
+          UUID id = UUID.randomUUID();
+          repository.createDraft(id, actor, clock.instant());
+          return new StoredResponse(
+              201,
+              StrictJson.stringify(Map.of("listingId", id, "status", "DRAFT")),
+              Map.of("Location", "/api/listings/" + id, "ETag", "\"1\""));
+        });
   }
 
   public StoredResponse create(UUID actor, String key, ListingCreateRequest request) {
@@ -116,7 +136,8 @@ public class ListingCommandService {
     if (item.status().equals("ARCHIVED") && status.equals("PUBLISHED"))
       throw new ApiException(409, "INVALID_STATE");
     if (status.equals("PUBLISHED")
-        && (item.fields().path("currentSpaceVersion").isNull()
+        && (!fields.readyForPublication(item.fields())
+            || item.fields().path("currentSpaceVersion").isNull()
             || repository.photoIds(id).isEmpty()))
       throw new ApiException(409, "PUBLICATION_REQUIREMENTS_NOT_MET");
     if (status.equals("ARCHIVED") && !item.fields().path("activeJobId").isNull())
@@ -135,6 +156,7 @@ public class ListingCommandService {
     var item = access.get(actor, id, true, true, true);
     if (item.deleted()) return;
     ETagParser.requireMatch(etag, item.version());
+    captureCleanup.listingDeleted(id);
     jobs.cancelTarget("LISTING", id);
     repository.delete(id, clock.instant());
   }

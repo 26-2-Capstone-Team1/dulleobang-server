@@ -41,6 +41,20 @@ public class CaptureQueryService {
     var latest = jobs.find(c.latestJob(), false).orElseThrow();
     if (!latest.active() && !latest.updatedAt().plusSeconds(30L * 86400).isAfter(clock.instant()))
       throw new ApiException(410, "INPUT_EXPIRED");
+    if (c.session() == null)
+      return Map.of(
+          "captureId",
+          c.id(),
+          "targetType",
+          c.targetType(),
+          "targetId",
+          c.targetId(),
+          "captureSessionId",
+          c.id(),
+          "latestJobId",
+          c.latestJob(),
+          "createdAt",
+          ApiTime.format(c.createdAt()));
     var files = uploads.files(c.session());
     var response = new LinkedHashMap<String, Object>();
     response.put("captureId", c.id());

@@ -11,10 +11,15 @@ import org.springframework.stereotype.Repository;
 public class JobRepository {
   private final JdbcTemplate jdbc;
   private final JobTargetRepository targets;
+  private final com.dulleobang.capture.repository.ChunkCaptureRepository sessions;
 
-  public JobRepository(JdbcTemplate jdbc, JobTargetRepository targets) {
+  public JobRepository(
+      JdbcTemplate jdbc,
+      JobTargetRepository targets,
+      com.dulleobang.capture.repository.ChunkCaptureRepository sessions) {
     this.jdbc = jdbc;
     this.targets = targets;
+    this.sessions = sessions;
   }
 
   private static java.sql.Timestamp ts(Instant t) {
@@ -57,18 +62,40 @@ public class JobRepository {
   public boolean targetActive(String type, UUID id) {
     return Boolean.TRUE.equals(
         jdbc.queryForObject(
-            "SELECT EXISTS(SELECT 1 FROM ai_jobs WHERE target_type=? AND target_id=? AND status IN"
-                + " ('QUEUED','RUNNING','RETRY_WAIT'))",
+            "SELECT EXISTS(SELECT 1 FROM ai_jobs WHERE target_type=? AND target_id=? AND"
+                + " chunk_session_id IS NULL AND status IN ('QUEUED','RUNNING','RETRY_WAIT'))",
             Boolean.class,
             type,
             id));
   }
 
+  public UUID chunkSession(UUID capture) {
+    return capture == null ? null : sessions.fromCapture(capture);
+  }
+
+  private void sessionState(UUID jobId, String status, Instant now) {
+    var ids =
+        jdbc.query(
+            "SELECT chunk_session_id FROM ai_jobs WHERE job_id=?",
+            (rs, i) -> rs.getObject(1, UUID.class),
+            jobId);
+    if (ids.isEmpty() || ids.getFirst() == null) return;
+    UUID id = ids.getFirst();
+    var session = sessions.find(id, true).orElseThrow();
+    if (status.equals("RUNNING")) {
+      sessions.move(id, "COMPLETE", "PROCESSING", now);
+      return;
+    }
+    if (session.status().equals("COMPLETE")) sessions.move(id, "COMPLETE", "PROCESSING", now);
+    if (sessions.move(id, "PROCESSING", status, now))
+      sessions.schedule(session, now.plusSeconds(86400), now);
+  }
+
   public void create(JobRecord j) {
     jdbc.update(
         "INSERT INTO"
-            + " ai_jobs(job_id,owner_id,type,target_type,target_id,listing_id,furniture_id,room_state_id,capture_id,retry_of,created_at,updated_at,due_at)"
-            + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            + " ai_jobs(job_id,owner_id,type,target_type,target_id,listing_id,furniture_id,room_state_id,capture_id,retry_of,created_at,updated_at,due_at,chunk_session_id)"
+            + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         j.id(),
         j.owner(),
         j.type(),
@@ -81,7 +108,8 @@ public class JobRepository {
         j.retryOf(),
         ts(j.createdAt()),
         ts(j.updatedAt()),
-        ts(j.dueAt()));
+        ts(j.dueAt()),
+        chunkSession(j.captureId()));
     outbox(j.id(), j.dueAt());
   }
 
@@ -104,6 +132,7 @@ public class JobRepository {
         ts(now),
         ts(now),
         id);
+    sessionState(id, "RUNNING", now);
     dequeue(id);
   }
 
@@ -139,7 +168,10 @@ public class JobRepository {
         retry ? null : ts(now),
         id);
     if (retry) outbox(id, due);
-    else dequeue(id);
+    else {
+      sessionState(id, "FAILED", now);
+      dequeue(id);
+    }
   }
 
   public void terminal(
@@ -158,6 +190,15 @@ public class JobRepository {
         ts(now),
         ts(now),
         id);
+    if (status.equals("COMPLETED")) {
+      sessionState(id, "DONE", now);
+      if (result == null) {
+        UUID session =
+            jdbc.queryForObject(
+                "SELECT chunk_session_id FROM ai_jobs WHERE job_id=?", UUID.class, id);
+        if (session != null) sessions.move(session, "DONE", "SUPERSEDED", now);
+      }
+    } else if (status.equals("CANCELED")) sessionState(id, "FAILED", now);
     dequeue(id);
   }
 

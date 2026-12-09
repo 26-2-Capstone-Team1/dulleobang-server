@@ -18,8 +18,8 @@ public class WorkerQueueService {
   }
 
   @Transactional(readOnly = true)
-  public Map<String, Object> poll(int limit) {
+  public Map<String, Object> poll(int limit, boolean chunked) {
     if (limit < 1 || limit > 50) throw new ApiException(400, "INVALID_QUERY_PARAMETER");
-    return Map.of("items", queue.due(clock.instant(), limit));
+    return Map.of("items", queue.due(clock.instant(), limit, chunked));
   }
 }

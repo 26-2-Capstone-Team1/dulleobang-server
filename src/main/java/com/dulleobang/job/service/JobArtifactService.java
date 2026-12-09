@@ -19,18 +19,21 @@ public class JobArtifactService {
   private final SignedUrlService signatures;
   private final ArtifactPolicy policy;
   private final Clock clock;
+  private final com.dulleobang.infrastructure.storage.GcsAssetStorage cloud;
 
   public JobArtifactService(
       JobArtifactRepository repository,
       UploadRepository uploads,
       SignedUrlService signatures,
       ArtifactPolicy policy,
-      Clock clock) {
+      Clock clock,
+      com.dulleobang.infrastructure.storage.GcsAssetStorage cloud) {
     this.repository = repository;
     this.uploads = uploads;
     this.signatures = signatures;
     this.policy = policy;
     this.clock = clock;
+    this.cloud = cloud;
   }
 
   public Map<String, Object> create(JobRecord job, JsonNode input) {
@@ -55,6 +58,7 @@ public class JobArtifactService {
         file = ArtifactMapper.file(job, info, ordinal, clock.instant());
         uploads.add(file);
         repository.link(file.id(), job.id(), job.attempt());
+        cloud.plan(file, job.id(), job.attempt());
       }
       ordinal++;
       grants.add(signatures.grant(file, "PUT"));

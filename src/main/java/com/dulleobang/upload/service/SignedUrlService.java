@@ -19,19 +19,37 @@ public class SignedUrlService {
   private final TokenVerifier verifier;
   private final Clock clock;
   private final String base;
+  private final com.dulleobang.infrastructure.storage.GcsAssetStorage cloud;
 
   public SignedUrlService(
       BackendProperties properties,
       TokenVerifier verifier,
       Clock clock,
+      com.dulleobang.infrastructure.storage.GcsAssetStorage cloud,
       @Value("${BASE_URL:http://127.0.0.1:8081}") String base) {
     this.properties = properties;
     this.verifier = verifier;
     this.clock = clock;
+    this.cloud = cloud;
     this.base = base.replaceAll("/$", "");
   }
 
   public Map<String, Object> grant(AssetFile file, String method) {
+    var location = cloud.location(file.id());
+    if (location.isPresent()) {
+      var grant = cloud.grant(file, location.orElseThrow(), method);
+      var result = new LinkedHashMap<String, Object>();
+      result.put("clientFileId", file.clientId());
+      result.put("url", grant.url());
+      result.put("method", method);
+      result.put("expiresAt", ApiTime.format(grant.expiresAt()));
+      if (method.equals("GET")) result.put("asset", asset(file));
+      else {
+        result.put("fileId", file.id());
+        result.put("headers", grant.headers());
+      }
+      return result;
+    }
     var expires = clock.instant().plusSeconds(900);
     String token = sign(file, method, expires);
     var result = new LinkedHashMap<String, Object>();

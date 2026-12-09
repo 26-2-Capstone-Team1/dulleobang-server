@@ -86,6 +86,18 @@ public class JobTargetRepository {
                         + j.status()
                         + "'='FAILED' THEN 'FAILED' ELSE 'DRAFT' END")
             : "";
+    if (active && j.targetType().equals("LISTING") && j.captureId() != null) {
+      jdbc.update(
+          """
+          UPDATE listings SET active_job_id=?,resource_version=resource_version+1,updated_at=?
+          WHERE listing_id=? AND capture_revision=(SELECT capture_revision FROM captures WHERE capture_id=?)
+          """,
+          j.id(),
+          ts(now),
+          j.targetId(),
+          j.captureId());
+      return;
+    }
     jdbc.update(
         "UPDATE "
             + table

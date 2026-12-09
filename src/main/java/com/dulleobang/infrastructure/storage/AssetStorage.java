@@ -16,9 +16,5 @@ public interface AssetStorage {
 
   byte[] read(String sha256, long expected);
 
-  Path path(String sha256);
-
   boolean exists(String sha256);
-
-  InputStream open(Path path);
 }

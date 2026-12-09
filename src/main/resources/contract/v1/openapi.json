@@ -1841,7 +1841,7 @@
       "post": {
         "operationId": "createUploadSession",
         "summary": "업로드 세션 생성",
-        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~1000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일3003,세션5GiB. 서명PUT은binary원문.",
+        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~6000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일18003,세션5GiB. 서명PUT은binary원문.",
         "tags": [
           "파일·촬영"
         ],
@@ -8668,6 +8668,85 @@
   },
   "components": {
     "schemas": {
+      "CaptureChunkSessionManifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "chunkCount",
+          "frameCount",
+          "chunks"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunkCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "frameCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "chunks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "sha256",
+                "byteSize"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 59
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "byteSize": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 134217728
+                }
+              }
+            }
+          }
+        }
+      },
+      "CaptureChunkDownload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "url",
+          "expiresAt"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 59
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "FieldError": {
         "type": "object",
         "description": "개별 입력 오류.",
@@ -10443,7 +10522,7 @@
       },
       "UploadSessionCreate": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~6000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "purpose": {
             "type": "string",
@@ -10473,7 +10552,7 @@
               "$ref": "#/components/schemas/UploadFileInput"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -10669,7 +10748,7 @@
       },
       "UploadSession": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~6000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "uploadSessionId": {
             "type": "string",
@@ -10714,7 +10793,7 @@
               "$ref": "#/components/schemas/UploadFile"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           },
           "expiresAt": {
@@ -10969,7 +11048,7 @@
               "$ref": "#/components/schemas/UploadGrant"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -11268,7 +11347,7 @@
               "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": "",
             "uniqueItems": true
           }
@@ -11295,7 +11374,7 @@
               "$ref": "#/components/schemas/UploadGrant"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -11419,7 +11498,7 @@
               "$ref": "#/components/schemas/AssetRef"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "latestJobId": {
@@ -11442,15 +11521,16 @@
           },
           "archiveAsset": {
             "$ref": "#/components/schemas/AssetRef"
+          },
+          "captureSessionId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
           "captureId",
           "targetType",
           "targetId",
-          "uploadSessionId",
-          "manifestAsset",
-          "imageAssets",
           "latestJobId",
           "createdAt"
         ],
@@ -11582,6 +11662,25 @@
             ],
             "latestJobId": "00000000-0000-4000-8000-000000000050",
             "createdAt": "2026-09-21T03:00:00.000Z"
+          }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "uploadSessionId",
+              "manifestAsset",
+              "imageAssets"
+            ]
+          },
+          {
+            "required": [
+              "captureSessionId"
+            ],
+            "properties": {
+              "targetType": {
+                "const": "LISTING"
+              }
+            }
           }
         ]
       },
@@ -11797,7 +11896,7 @@
               "$ref": "#/components/schemas/CameraFrame"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "roomPlanToWorld": {
@@ -14906,7 +15005,8 @@
               "INVALID_ARTIFACT",
               "WORKER_TIMEOUT",
               "DEPENDENCY_UNAVAILABLE",
-              "INTERNAL_ERROR"
+              "INTERNAL_ERROR",
+              "INVALID_CAPTURE"
             ],
             "description": ""
           },
@@ -15372,10 +15472,17 @@
             "type": "object",
             "description": "가구 복원 대상의 등록 이름과 v1 카테고리.",
             "properties": {
-              "name": {"$ref": "#/components/schemas/FurnitureCreate/properties/name"},
-              "category": {"$ref": "#/components/schemas/FurnitureCreate/properties/category"}
+              "name": {
+                "$ref": "#/components/schemas/FurnitureCreate/properties/name"
+              },
+              "category": {
+                "$ref": "#/components/schemas/FurnitureCreate/properties/category"
+              }
             },
-            "required": ["name", "category"],
+            "required": [
+              "name",
+              "category"
+            ],
             "additionalProperties": false
           },
           "manifest": {
@@ -15387,7 +15494,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "measuredDimensions": {
@@ -15406,7 +15513,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 0,
-            "maxItems": 1000
+            "maxItems": 6000
           },
           "confidences": {
             "type": "array",
@@ -15414,7 +15521,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 0,
-            "maxItems": 1000
+            "maxItems": 6000
           },
           "roomplan": {
             "anyOf": [
@@ -15439,19 +15546,19 @@
           "archive": {
             "$ref": "#/components/schemas/DownloadGrant",
             "description": "ZIP 촬영에서 원본 ZIP 다운로드. meta/poses/depth/RoomPlan/USDZ/미리보기 보존. 정규화 manifest의 roomPlanToWorld를 원본 RoomPlan에 한 번 적용."
+          },
+          "captureSession": {
+            "$ref": "#/components/schemas/CaptureChunkSessionManifest"
+          },
+          "chunkDownloads": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "$ref": "#/components/schemas/CaptureChunkDownload"
+            }
           }
         },
-        "required": [
-          "kind",
-          "captureId",
-          "manifest",
-          "images",
-          "measuredDimensions",
-          "depths",
-          "confidences",
-          "roomplan",
-          "roomplanStructure"
-        ],
         "additionalProperties": false,
         "examples": [
           {
@@ -15650,6 +15757,82 @@
             "confidences": [],
             "roomplan": null,
             "roomplanStructure": null
+          }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "kind",
+              "captureId",
+              "manifest",
+              "images",
+              "measuredDimensions",
+              "depths",
+              "confidences",
+              "roomplan",
+              "roomplanStructure"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "captureSession"
+                  ]
+                },
+                {
+                  "required": [
+                    "chunkDownloads"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "kind",
+              "captureId",
+              "captureSession",
+              "chunkDownloads"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "archive"
+                  ]
+                },
+                {
+                  "required": [
+                    "manifest"
+                  ]
+                },
+                {
+                  "required": [
+                    "images"
+                  ]
+                },
+                {
+                  "required": [
+                    "depths"
+                  ]
+                },
+                {
+                  "required": [
+                    "confidences"
+                  ]
+                },
+                {
+                  "required": [
+                    "roomplan"
+                  ]
+                },
+                {
+                  "required": [
+                    "roomplanStructure"
+                  ]
+                }
+              ]
+            }
           }
         ]
       },

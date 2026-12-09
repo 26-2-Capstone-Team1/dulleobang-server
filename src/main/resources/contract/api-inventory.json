@@ -11,6 +11,48 @@
   },
   "routes": [
     {
+      "method": "POST",
+      "path": "/api/listings/drafts",
+      "audience": "mobile",
+      "operationId": "createListingDraft"
+    },
+    {
+      "method": "POST",
+      "path": "/api/listings/{listing}/capture-sessions",
+      "audience": "mobile",
+      "operationId": "openCaptureSession"
+    },
+    {
+      "method": "GET",
+      "path": "/api/listings/{listing}/capture-sessions/{sid}",
+      "audience": "mobile",
+      "operationId": "getCaptureSession"
+    },
+    {
+      "method": "POST",
+      "path": "/api/listings/{listing}/capture-sessions/{sid}/chunks/{index}",
+      "audience": "mobile",
+      "operationId": "reserveCaptureChunk"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/listings/{listing}/capture-sessions/{sid}/chunks/{index}/complete",
+      "audience": "mobile",
+      "operationId": "confirmCaptureChunk"
+    },
+    {
+      "method": "POST",
+      "path": "/api/listings/{listing}/capture-sessions/{sid}/complete",
+      "audience": "mobile",
+      "operationId": "finishCaptureSession"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/listings/{listing}/capture-sessions/{sid}",
+      "audience": "mobile",
+      "operationId": "cancelCaptureSession"
+    },
+    {
       "method": "GET",
       "path": "/api/listings/{listingId}/hot-clips",
       "audience": "mobile",

@@ -13,6 +13,10 @@ class InvalidEngineData(ValueError):
     pass
 
 
+class InvalidCapture(InvalidEngineData):
+    pass
+
+
 class InvalidArtifact(ValueError):
     pass
 
@@ -60,8 +64,10 @@ def failure_for(error, job_type):
         return "DEPENDENCY_UNAVAILABLE", "서버와 통신하지 못했습니다.", True
     if isinstance(error, InvalidArtifact):
         return "INVALID_ARTIFACT", "작업 결과 파일이 없거나 형식이 올바르지 않습니다.", False
+    if isinstance(error, InvalidCapture):
+        return "INVALID_CAPTURE", "촬영 데이터가 올바르지 않습니다. 다시 촬영해 주세요.", False
     if isinstance(error, InvalidEngineData):
         if job_type == "ROOM_OBJECT_REMOVAL":
             return "REMOVAL_FAILED", "가구 지우기에 필요한 방 데이터가 올바르지 않습니다.", False
-        return "RECONSTRUCTION_FAILED", "복원에 필요한 입력 또는 결과 데이터가 올바르지 않습니다.", False
+        return "RECONSTRUCTION_FAILED", "복원에 필요한 촬영 데이터가 올바르지 않습니다. 다시 촬영해 주세요.", False
     return "INTERNAL_ERROR", "AI 작업을 처리하는 중 오류가 발생했습니다.", True

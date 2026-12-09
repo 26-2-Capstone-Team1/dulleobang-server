@@ -16,11 +16,17 @@ public class FurnitureModelStorage {
   private final UploadRepository repository;
   private final AssetStorage storage;
   private final Clock clock;
+  private final com.dulleobang.infrastructure.storage.GcsAssetStorage cloud;
 
-  public FurnitureModelStorage(UploadRepository repository, AssetStorage storage, Clock clock) {
+  public FurnitureModelStorage(
+      UploadRepository repository,
+      AssetStorage storage,
+      Clock clock,
+      com.dulleobang.infrastructure.storage.GcsAssetStorage cloud) {
     this.repository = repository;
     this.storage = storage;
     this.clock = clock;
+    this.cloud = cloud;
   }
 
   public byte[] readListingModel(UUID listing, UUID assetId) {
@@ -34,7 +40,7 @@ public class FurnitureModelStorage {
         || !file.format().equals("GLB_V2")
         || !file.stored()
         || !file.verified()) throw new ApiException(422, "INVALID_ARTIFACT");
-    return storage.read(file.sha256(), file.byteSize());
+    return cloud.read(file);
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

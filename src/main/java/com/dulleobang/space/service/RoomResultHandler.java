@@ -32,6 +32,7 @@ public class RoomResultHandler implements JobResultHandler {
       if (!object.path("ownershipType").asText().equals("UNKNOWN"))
         throw new ApiException(422, "INVALID_INITIAL_CLASSIFICATION");
     ResultDocuments.clean(bundle);
+    if (!repository.currentCapture(job.captureId())) return null;
     int version = repository.spaceVersion(job.targetId());
     repository.space(job.targetId(), version, bundle, clock.instant());
     return ResultDocuments.reference("SPACE", job.targetId(), version);

@@ -51,3 +51,29 @@ python -m unittest discover -s tests
 ## 소스와 제출 이력
 
 이 저장소는 둘러방 백엔드의 제출용 사본입니다. 운영 소스 기준은 `26-2-Capstone-Team1/dulleobang-backend`의 `a8f011c433fdda0346c01c6bae6e97e267db5fee`입니다. 각 커밋의 `Source-Commit`은 원본 변경을 가리키며, 제출 커밋의 시각은 사본에서 해당 변경을 재구성한 시각입니다.
+
+## 방 촬영 묶음 직접 업로드
+
+구버전 앱은 `POST /api/listings/{id}/captures`로 ZIP 하나를 올릴 수 있습니다. 방 촬영은 30–6,000프레임이고, 기존 방 ZIP은 압축 파일 3 GiB, 항목 20,000개, 압축 해제 후 5 GiB까지 받습니다.
+
+1. 매물 등록 전에 촬영할 때는 `POST /api/listings/drafts`에 UUID `Idempotency-Key`를 보냅니다. 201과 `{listingId, status:"DRAFT"}`를 받습니다. 상세 입력을 저장하기 전에는 이 ID로 초안을 직접 엽니다. 촬영 뒤 `PATCH /api/listings/{id}`와 최신 `If-Match`로 정보를 채우고, `PUT /api/listings/{id}/publication`에서 공개합니다. 공개 시 위치, 가격, 전용면적, 옵션, 방 유형과 기존 공개 요건을 검사합니다.
+2. `POST /api/listings/{id}/capture-sessions`에 UUID `Idempotency-Key`를 보냅니다. `sessionId`와 응답의 상한을 저장합니다. 새 세션을 열면 같은 매물의 이전 OPEN 세션을 `REPLACED` 사유로 취소합니다.
+3. `POST .../{sid}/chunks/{index}`에 `{byteSize, sha256, crc32c}`를 보냅니다. 번호는 0부터 시작하며 묶음당 128 MiB, 60개, 촬영당 6 GB까지입니다. `sha256`은 소문자 16진수 64자리, `crc32c`는 빅엔디언 4바이트의 표준 Base64입니다. 응답의 `url`은 백엔드가 시작한 GCS resumable session URI입니다. 앱은 해당 주소로 PUT을 보내고, 전송이 끊기면 같은 주소의 수신 범위를 확인해 이어서 보냅니다. URI는 앱에서 보관합니다. GCS의 최대 7일 수명과 별도로 촬영 세션은 24시간 동안 활동이 없으면 만료됩니다.
+4. GCS 업로드가 끝나면 `PUT .../{sid}/chunks/{index}/complete`를 호출합니다. 백엔드는 바이트를 다시 읽지 않고 GCS 객체의 크기와 CRC32C를 비교합니다. 다르면 해당 객체 세대를 삭제하고 422를 반환합니다. 이미 업로드된 묶음에 새 URI를 요청해 `CAPTURE_CHUNK_ALREADY_UPLOADED`가 오면 완료를 호출합니다. `GET .../{sid}`의 `chunks`는 검증 완료된 목록입니다.
+5. `POST .../{sid}/complete`에 `{chunkCount, frameCount, chunks:[{index, sha256}]}`를 보냅니다. 접수된 요청은 작업 ID를 돌려주고, 누락 시 409와 `missingChunks`를 반환합니다. `DELETE .../{sid}`로 업로드를 취소할 수 있습니다.
+
+업로드 요청의 409는 `UPLOAD_SESSION_CANCELLED`, `CAPTURE_SUPERSEDED`, `CAPTURE_CHUNK_CONFLICT`로 구분합니다. 이어 찍기는 재위치화에 성공한 경우에만 사용하고, 마지막 묶음의 `meta.json`에 `"resumed": [{"atFrame": 1840}]`처럼 각 재개 지점의 첫 프레임 ID를 오름차순으로 넣습니다. 워커는 각 ZIP의 SHA-256과 합친 촬영의 재개 지점을 검사합니다. 손상됐거나 유효하지 않은 촬영은 `INVALID_CAPTURE`로 실패하고 다시 촬영하도록 안내합니다.
+
+새 촬영이 완료될 때까지 직전 공간을 유지합니다. 가장 늦게 연 세션만 공간을 새 버전으로 반영하고, 앞서 연 세션이 나중에 끝나면 `SUPERSEDED`로 기록합니다. 사용 중인 원본에는 임시 보관을 적용합니다. 시간 단위로 취소 및 만료 세션과, 끝난 지 하루가 지난 원본을 정리합니다. 이전 공간은 하나를 보존하고, 그보다 오래된 결과는 다른 공간 또는 입주 예상에 쓰이고 있는지 검사한 뒤 정리합니다. 서명 URL이 만료되면 공간 또는 에셋 API에서 갱신된 URL을 받습니다. 기존 ZIP 경로에서 만드는 핫클립은 계속 제공됩니다.
+
+### GCS 구성
+
+- 버킷 `dulleobang-capstone-files`는 비공개로 유지합니다. 백엔드 VM 서비스 계정에 버킷의 객체 생성·조회·목록·수정·삭제 권한, 서명 계정에 업로드/다운로드 권한을 부여합니다. VM 계정에 지정된 서명 계정의 `iam.serviceAccounts.signBlob`을 부여합니다. 장기 키 파일을 사용하지 않습니다.
+- `scripts/gcs-capture-lifecycle.json`의 `captures/` 7일 정리 규칙을 버킷의 기존 정책에 합칩니다. 결과 파일 경로 `results/`는 이 규칙의 적용 대상에서 제외합니다.
+- VM에서 `GCS_CAPTURE_ENABLED=true`, `GCS_BUCKET`, `GCS_SIGNER_SERVICE_ACCOUNT`을 설정합니다. 새 세션만 일시 중지하려면 `GCS_CAPTURE_SESSIONS_ENABLED=false`를 사용합니다. 이때 진행 중인 업로드와 기존 결과 접근을 계속 지원합니다.
+- 백엔드와 워커를 올린 뒤 실제 GCS에서 소량 촬영으로 확인합니다. 서버의 세션 시작과 앱의 PUT, GCS 크기·CRC32C 확인, 워커의 SHA-256과 서명 GET·PUT, 앱에서 새 서명 GET으로 열기까지 확인합니다.
+
+### 로컬 검증
+
+기존 테스트는 `python -m unittest discover -s tests`로 실행합니다. 워커 테스트에는 `ai_worker/requirements.txt` 의존성이 필요합니다.
+별도 로컬 PostgreSQL과 예시 설정을 준비한 다음 `./gradlew captureIntegrationTest`를 실행합니다. 테스트가 Flyway 마이그레이션을 적용하고 임시 사용자·매물·작업을 생성하므로 빈 검증 DB를 사용합니다. 실제 HTTP 요청을 보내며 GCS 객체만 테스트용 구현으로 대체합니다.

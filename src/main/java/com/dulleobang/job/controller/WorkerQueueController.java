@@ -14,7 +14,9 @@ public class WorkerQueueController {
   }
 
   @GetMapping
-  public Map<String, Object> poll(@RequestParam(defaultValue = "50") int limit) {
-    return queue.poll(limit);
+  public Map<String, Object> poll(
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Capture-Protocol", defaultValue = "1") String protocol) {
+    return queue.poll(limit, protocol.equals("2"));
   }
 }
