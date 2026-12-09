@@ -3,7 +3,7 @@
 import copy
 import json
 from pathlib import Path
-from .artifacts import local_file, object_sources, output_files, write_result
+from .artifacts import add_source, local_file, object_sources, output_files, write_result
 from .object_mapping import build_bundle, canonical_geometry, canonical_objects
 from .room_geometry import rooms_of
 
@@ -47,6 +47,11 @@ def convert_export(folder, output):
     if mirrors is not None:
         bundle["meshSource"]["mirrors"] = mirrors
     files = output_files(output, bundle, room, collision_room, object_files)
+    for key, field, standard in (("room-mobile","meshMobileUri","room_mobile.glb"),
+                                  ("room-fallback","meshFallbackUri","room_fallback.glb")):
+        candidate=space.get(field) or standard
+        if space.get(field) or (folder/standard).is_file():
+            add_source(output,files,key,local_file(folder,candidate))
     return write_result(output, {"type": "ROOM_RECONSTRUCTION", "bundle": bundle}, files)
 
 

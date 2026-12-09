@@ -22,7 +22,10 @@ def describe_files(assignment, files, output):
         path = (output / item["path"]).resolve()
         if not path.is_relative_to(output.resolve()) or not path.is_file():
             raise ValueError("Invalid output artifact path")
-        raw = path.read_bytes()
+        checksum = hashlib.sha256()
+        with path.open("rb") as stream:
+            while block := stream.read(1024 * 1024):
+                checksum.update(block)
         name = str(assignment["attemptNo"]) + ":" + item["key"]
         client_id = str(uuid.uuid5(uuid.UUID(assignment["jobId"]), name))
         descriptors.append(
@@ -31,8 +34,8 @@ def describe_files(assignment, files, output):
                 "role": item["role"],
                 "contentType": content_type(item["role"]),
                 "format": item["format"],
-                "byteSize": len(raw),
-                "sha256": hashlib.sha256(raw).hexdigest(),
+                "byteSize": path.stat().st_size,
+                "sha256": checksum.hexdigest(),
             }
         )
         paths[client_id] = (item["key"], path)
@@ -41,17 +44,19 @@ def describe_files(assignment, files, output):
 
 def upload_files(descriptors, paths, grants):
     refs = {}
-    for descriptor, grant in zip(descriptors, grants):
+    if len(descriptors) != len(grants):
+        raise InvalidArtifact("Missing upload grants")
+    for descriptor, grant in zip(descriptors, grants, strict=True):
+        if grant.get("clientFileId", descriptor["clientFileId"]) != descriptor["clientFileId"]:
+            raise InvalidArtifact("Mismatched upload grants")
         key, path = paths[descriptor["clientFileId"]]
-        response = httpx.put(
-            grant["url"],
-            content=path.read_bytes(),
-            headers=grant["headers"],
-            timeout=240,
-            follow_redirects=False,
-            trust_env=False,
-        )
-        response.raise_for_status()
+        headers = {**grant["headers"], "Content-Length":str(descriptor["byteSize"])}
+        with path.open("rb") as stream:
+            response = httpx.put(grant["url"],content=stream,headers=headers,timeout=240,
+                                 follow_redirects=False,trust_env=False)
+        # A repeated create-only PUT can lose its first reply. Completion verifies the bytes.
+        if response.status_code != 412 or headers.get("x-goog-if-generation-match") != "0":
+            response.raise_for_status()
         refs[key] = {
             key: descriptor[key] for key in ("contentType", "format", "byteSize", "sha256")
         }

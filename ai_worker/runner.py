@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import uuid
 import httpx
-from . import furniture
+from . import furniture, room
 from .client import WorkerClient
 from .execution import run_engine
 from .failures import failure_for
@@ -68,7 +68,9 @@ def run_job(args, job_id, token):
         try:
             directory, output, path = prepare_attempt(args, assignment)
             environment = engine_environment(args, path, output)
-            if assignment["type"] == furniture.FURNITURE and args.furniture_repo is not None:
+            if assignment["type"] == "ROOM_RECONSTRUCTION":
+                room.run_attempt(args,client,directory,output,time.monotonic())
+            elif assignment["type"] == furniture.FURNITURE and args.furniture_repo is not None:
                 furniture.run_attempt(
                     args, client, assignment, directory, output, environment, before_claim
                 )
@@ -88,7 +90,8 @@ def run_job(args, job_id, token):
 def pending_jobs(args):
     response = httpx.get(
         args.backend.rstrip("/") + "/api/v1/internal/ai-jobs",
-        headers={"Authorization": "Bearer " + worker_token(args.secret_file, args.worker_id)},
+        headers={"Authorization": "Bearer " + worker_token(args.secret_file, args.worker_id),
+                 "X-Capture-Protocol":"2"},
         timeout=30,
         trust_env=False,
     )
@@ -100,6 +103,9 @@ def process_queue(args):
     jobs = [job for job in pending_jobs(args) if job["type"] in args.types]
     jobs.sort(key=lambda job: job["type"] != furniture.FURNITURE)
     for job in jobs:
+        size=job.get("inputByteSize",0)
+        if size and not room.enough_space(args.work_root, size, Path(os.environ.get("ART","/data/indoor-ai-poc"))):
+            continue
         try:
             if not run_job(args, job["jobId"], worker_token(args.secret_file, args.worker_id)):
                 continue
@@ -116,7 +122,7 @@ def arguments():
     parser.add_argument("--worker-id", default="pr2-gpu-1")
     parser.add_argument("--secret-file", type=Path, required=True)
     parser.add_argument(
-        "--pr2-repo", type=Path, default=Path("/mnt/cdata/dulleobang-worker/ai-poc")
+        "--pr2-repo", type=Path, default=Path("/opt/dulleobang/ai-server")
     )
     parser.add_argument("--work-root", type=Path, default=Path("/data/indoor-ai-poc/backend-jobs"))
     engines = parser.add_mutually_exclusive_group()
@@ -130,9 +136,8 @@ def arguments():
     args = parser.parse_args()
     if args.furniture_repo is not None:
         repo = args.furniture_repo.resolve()
-        scripts = repo / "scripts/furniture"
-        if not all((scripts / name).is_file() for name in ("run_furniture.sh", "self_check.py")):
-            parser.error("--furniture-repo must contain the furniture pipeline and self-check")
+        if not (repo / "dulleobang_ai/furniture/pipeline.py").is_file():
+            parser.error("--furniture-repo must contain dulleobang_ai/furniture/pipeline.py")
         args.furniture_repo = repo
     if args.furniture_engine is not None:
         engine = args.furniture_engine.resolve()
@@ -151,6 +156,7 @@ def main():
     args.work_root = args.work_root.resolve()
     args.work_root.mkdir(parents=True, exist_ok=True)
     args.work_root.chmod(0o700)
+    room.remove_stale(args.work_root)
     while True:
         try:
             process_queue(args)

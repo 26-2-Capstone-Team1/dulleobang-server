@@ -34,7 +34,7 @@ def stop_process(task):
         task.wait()
 
 
-def wait_for_engine(task, lost, timeout=ENGINE_TIMEOUT_SECONDS, tick=None):
+def wait_for_engine(task, lost, timeout=ENGINE_TIMEOUT_SECONDS, tick=None, ai_codes=False):
     deadline = time.monotonic() + timeout
     while task.poll() is None:
         if lost.is_set():
@@ -44,28 +44,29 @@ def wait_for_engine(task, lost, timeout=ENGINE_TIMEOUT_SECONDS, tick=None):
         if tick is not None:
             tick()
         time.sleep(1)
-    if task.returncode == INVALID_ENGINE_DATA_EXIT:
+    if task.returncode == (2 if ai_codes else INVALID_ENGINE_DATA_EXIT):
         raise InvalidEngineData("Invalid engine input or export; inspect engine.log")
-    if task.returncode == ENGINE_DEPENDENCY_EXIT:
+    if task.returncode == (3 if ai_codes else ENGINE_DEPENDENCY_EXIT):
         raise EngineDependencyError("Engine input service unavailable; inspect engine.log")
     if task.returncode:
         raise RuntimeError("AI engine failed; inspect engine.log")
 
 
-def run_engine(environment, log_path, lost, timeout=ENGINE_TIMEOUT_SECONDS, tick=None):
+def run_engine(environment, log_path, lost, timeout=ENGINE_TIMEOUT_SECONDS, tick=None, *, command=None, cwd=None, ai_codes=False):
     if lost.is_set():
         raise RuntimeError("Worker lease was lost")
     if timeout <= 0:
         raise TimeoutError("Worker attempt time limit expired")
     with log_path.open("wb") as log:
         task = subprocess.Popen(
-            [sys.executable, "-m", "ai_worker.engine"],
+            command or [sys.executable, "-m", "ai_worker.engine"],
+            cwd=cwd,
             env=environment,
             stdout=log,
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
         try:
-            wait_for_engine(task, lost, timeout, tick)
+            wait_for_engine(task, lost, timeout, tick, ai_codes)
         finally:
             stop_process(task)

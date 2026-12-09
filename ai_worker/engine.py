@@ -62,35 +62,6 @@ def extract(archive, target):
     return candidates[0].parent
 
 
-def reconstruct(assignment, output):
-    if 'archive' not in assignment['input']:
-        raise ValueError('PR #2 requires the original iPhone capture.zip upload')
-    from .pr2 import convert_export
-
-    root = Path(os.environ.get('BACKEND_CAPTURE_ROOT','/data/indoor-ai-poc/backend-captures'))/assignment['jobId']
-    root.mkdir(parents=True,exist_ok=True)
-    marker = root/'prepared.json'
-    if not marker.exists():
-        archive=root/'capture.zip'
-        download(assignment['input']['archive'],archive)
-        capture=extract(archive,root/'input')
-        meta=json.loads((capture/'meta.json').read_text())
-        if meta.get('kind')!='room': raise ValueError('Expected a room capture')
-        # The pipeline uses the first eight ID characters as its cache key. Isolate it per backend job.
-        meta['captureId']=str(uuid.UUID(assignment['jobId']))
-        (capture/'meta.json').write_text(json.dumps(meta),encoding='utf-8')
-        marker.write_text(json.dumps({'captureDir':str(capture),'sha256':assignment['input']['archive']['asset']['sha256']}))
-    prepared=json.loads(marker.read_text())
-    if prepared['sha256']!=assignment['input']['archive']['asset']['sha256']:
-        raise ValueError('A job cannot reuse another archive')
-    capture_id='capture_'+assignment['jobId'][:8]
-    repo=Path(os.environ.get('PR2_REPO','/mnt/cdata/dulleobang-worker/ai-poc'))
-    env=os.environ.copy()
-    env.update(CAPTURE=capture_id,CAPTURE_DIR=prepared['captureDir'],GPU_INDEX='0',EXPORT_POINTS='0')
-    subprocess.run(['bash',str(repo/'scripts/plan/run_mesh_room.sh')],cwd=repo,env=env,check=True)
-    convert_export(Path('/data/indoor-ai-poc/web/pointmesh')/capture_id/'export',output)
-
-
 def remove(assignment, output):
     from .pr2 import convert_removal
 
@@ -163,8 +134,7 @@ def prepare_furniture_input(inputs, folder):
 def main():
     assignment=json.loads(Path(os.environ['DULLEOBANG_ASSIGNMENT']).read_text())
     output=Path(os.environ['DULLEOBANG_OUTPUT']).resolve()
-    if assignment['type']=='ROOM_RECONSTRUCTION': reconstruct(assignment,output)
-    elif assignment['type']=='ROOM_OBJECT_REMOVAL': remove(assignment,output)
+    if assignment['type']=='ROOM_OBJECT_REMOVAL': remove(assignment,output)
     elif assignment['type']=='FURNITURE_RECONSTRUCTION':
         if os.environ.get("FURNITURE_REPO"):
             from .furniture import run_pipeline
