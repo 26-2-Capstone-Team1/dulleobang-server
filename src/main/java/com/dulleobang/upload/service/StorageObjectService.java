@@ -1,7 +1,7 @@
 package com.dulleobang.upload.service;
 
 import com.dulleobang.common.exception.ApiException;
-import com.dulleobang.infrastructure.storage.AssetStorage;
+import com.dulleobang.infrastructure.storage.LocalAssetStorage;
 import com.dulleobang.upload.domain.AssetFile;
 import com.dulleobang.upload.repository.UploadRepository;
 import java.io.InputStream;
@@ -16,7 +16,7 @@ public class StorageObjectService {
   private final com.dulleobang.job.repository.JobArtifactRepository artifacts;
   private final UploadAccessService access;
   private final SignedUrlService signatures;
-  private final AssetStorage storage;
+  private final LocalAssetStorage storage;
   private final Clock clock;
   private final TransactionTemplate transactions;
 
@@ -25,7 +25,7 @@ public class StorageObjectService {
       com.dulleobang.job.repository.JobArtifactRepository artifacts,
       UploadAccessService access,
       SignedUrlService signatures,
-      AssetStorage storage,
+      LocalAssetStorage storage,
       Clock clock,
       org.springframework.transaction.PlatformTransactionManager manager) {
     this.repository = repository;

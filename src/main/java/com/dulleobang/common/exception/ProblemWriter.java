@@ -20,7 +20,13 @@ public class ProblemWriter {
         status,
         code,
         request.getRequestURI(),
-        code,
+        switch (code) {
+          case "CAPTURE_CHUNK_TOO_LARGE" -> "촬영 묶음은 128 MiB 이하로 나눠 주세요.";
+          case "CAPTURE_CHUNK_LIMIT" -> "촬영 묶음은 최대 60개까지 올릴 수 있습니다.";
+          case "CAPTURE_SESSION_TOO_LARGE" -> "촬영 한 건에 최대 6 GB까지 올릴 수 있습니다.";
+          case "CAPTURE_SESSION_NOT_OPEN" -> "종료된 촬영 세션입니다. 새로 촬영해 주세요.";
+          default -> code;
+        },
         id,
         List.of());
   }

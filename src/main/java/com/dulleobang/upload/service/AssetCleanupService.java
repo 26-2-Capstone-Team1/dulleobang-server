@@ -15,18 +15,27 @@ public class AssetCleanupService {
   private final AssetReclaimer storage;
   private final Clock clock;
   private final TransactionTemplate transactions;
+  private final com.dulleobang.capture.service.ChunkCaptureCleanup captures;
 
   public AssetCleanupService(
       UploadRepository assets,
       AssetRetentionRepository retention,
       AssetReclaimer storage,
       Clock clock,
-      PlatformTransactionManager manager) {
+      PlatformTransactionManager manager,
+      com.dulleobang.capture.service.ChunkCaptureCleanup captures) {
     this.assets = assets;
     this.retention = retention;
     this.storage = storage;
     this.clock = clock;
     this.transactions = new TransactionTemplate(manager);
+    this.captures = captures;
+  }
+
+  @org.springframework.scheduling.annotation.Scheduled(
+      fixedDelayString = "${dulleobang.capture-cleanup.delay-ms:3600000}")
+  public void cleanCaptures() {
+    captures.clean();
   }
 
   public void clean() {

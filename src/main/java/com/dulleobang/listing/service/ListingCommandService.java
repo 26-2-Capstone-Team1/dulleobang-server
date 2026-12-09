@@ -27,6 +27,7 @@ public class ListingCommandService {
   private final UploadRepository uploads;
   private final IdempotencyService idempotency;
   private final Clock clock;
+  private final com.dulleobang.capture.service.ChunkCaptureCleanup captureCleanup;
   private final MobileListingInputMapper mobileInput;
   private final ContractValidator contracts;
   private final com.dulleobang.job.service.JobCommandService jobs;
@@ -41,7 +42,8 @@ public class ListingCommandService {
       Clock clock,
       MobileListingInputMapper mobileInput,
       ContractValidator contracts,
-      com.dulleobang.job.service.JobCommandService jobs) {
+      com.dulleobang.job.service.JobCommandService jobs,
+      com.dulleobang.capture.service.ChunkCaptureCleanup captureCleanup) {
     this.repository = repository;
     this.access = access;
     this.fields = fields;
@@ -49,6 +51,7 @@ public class ListingCommandService {
     this.uploads = uploads;
     this.idempotency = idempotency;
     this.clock = clock;
+    this.captureCleanup = captureCleanup;
     this.mobileInput = mobileInput;
     this.contracts = contracts;
     this.jobs = jobs;
@@ -135,6 +138,7 @@ public class ListingCommandService {
     var item = access.get(actor, id, true, true, true);
     if (item.deleted()) return;
     ETagParser.requireMatch(etag, item.version());
+    captureCleanup.listingDeleted(id);
     jobs.cancelTarget("LISTING", id);
     repository.delete(id, clock.instant());
   }

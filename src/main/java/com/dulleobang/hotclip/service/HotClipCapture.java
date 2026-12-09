@@ -2,7 +2,7 @@ package com.dulleobang.hotclip.service;
 
 import com.dulleobang.capture.validation.CaptureVideoFormat;
 import com.dulleobang.common.json.StrictJson;
-import com.dulleobang.infrastructure.storage.AssetStorage;
+import com.dulleobang.infrastructure.storage.LocalAssetStorage;
 import com.dulleobang.upload.domain.AssetFile;
 import com.dulleobang.upload.repository.UploadRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -29,9 +29,9 @@ class HotClipCapture {
       double[] pose) {}
 
   private final UploadRepository uploads;
-  private final AssetStorage storage;
+  private final LocalAssetStorage storage;
 
-  HotClipCapture(UploadRepository uploads, AssetStorage storage) {
+  HotClipCapture(UploadRepository uploads, LocalAssetStorage storage) {
     this.uploads = uploads;
     this.storage = storage;
   }

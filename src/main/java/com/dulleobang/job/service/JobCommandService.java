@@ -43,7 +43,7 @@ public class JobCommandService {
     if (!repository.lockTarget(targetType, target))
       throw new ApiException(404, "RESOURCE_NOT_FOUND");
     if (repository.activeCount(actor) >= 3) throw new ApiException(409, "ACTIVE_JOB_LIMIT");
-    if (repository.targetActive(targetType, target))
+    if (repository.chunkSession(capture) == null && repository.targetActive(targetType, target))
       throw new ApiException(409, "ACTIVE_JOB_EXISTS");
     var now = clock.instant();
     UUID id = UUID.randomUUID();

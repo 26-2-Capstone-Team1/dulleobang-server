@@ -17,18 +17,24 @@ public class JobInputService {
   private final UploadRepository uploads;
   private final SignedUrlService signatures;
   private final FurnitureRepository furniture;
+  private final com.dulleobang.capture.repository.ChunkCaptureRepository chunkSessions;
+  private final com.dulleobang.infrastructure.storage.GcsClient gcs;
 
   public JobInputService(
       JobInputRepository inputs,
       CaptureRepository captures,
       UploadRepository uploads,
       SignedUrlService signatures,
-      FurnitureRepository furniture) {
+      FurnitureRepository furniture,
+      com.dulleobang.capture.repository.ChunkCaptureRepository chunkSessions,
+      com.dulleobang.infrastructure.storage.GcsClient gcs) {
     this.inputs = inputs;
     this.captures = captures;
     this.uploads = uploads;
     this.signatures = signatures;
     this.furniture = furniture;
+    this.chunkSessions = chunkSessions;
+    this.gcs = gcs;
   }
 
   private Map<String, Object> download(UUID id) {
@@ -69,9 +75,53 @@ public class JobInputService {
     return result;
   }
 
+  private Map<String, Object> chunked(UUID id) {
+    var session = chunkSessions.find(id, false).orElseThrow();
+    var chunks = chunkSessions.chunks(id);
+    var manifest =
+        chunks.stream()
+            .map(p -> Map.of("index", p.index(), "sha256", p.sha256(), "byteSize", p.byteSize()))
+            .toList();
+    var downloads =
+        chunks.stream()
+            .map(
+                p -> {
+                  String key =
+                      com.dulleobang.capture.domain.ChunkCapture.key(
+                          session.listing(), id, p.index());
+                  var grant = gcs.download(key, p.generation());
+                  return Map.of(
+                      "index",
+                      p.index(),
+                      "url",
+                      grant.url(),
+                      "expiresAt",
+                      com.dulleobang.common.json.ApiTime.format(grant.expiresAt()));
+                })
+            .toList();
+    return Map.of(
+        "kind",
+        "RECONSTRUCTION",
+        "captureId",
+        id,
+        "chunkDownloads",
+        downloads,
+        "captureSession",
+        Map.of(
+            "sessionId",
+            id,
+            "chunkCount",
+            session.chunkCount(),
+            "frameCount",
+            session.frameCount(),
+            "chunks",
+            manifest));
+  }
+
   private Map<String, Object> reconstruction(JobRecord job) {
     var result = new LinkedHashMap<String, Object>();
     var capture = captures.find(job.captureId()).orElseThrow();
+    if (capture.session() == null) return chunked(capture.id());
     var files = uploads.files(capture.session());
     result.put("kind", "RECONSTRUCTION");
     result.put("captureId", capture.id());

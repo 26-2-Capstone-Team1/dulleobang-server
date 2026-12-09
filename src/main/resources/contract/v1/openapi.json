@@ -8668,6 +8668,85 @@
   },
   "components": {
     "schemas": {
+      "CaptureChunkSessionManifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "chunkCount",
+          "frameCount",
+          "chunks"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunkCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "frameCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "chunks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "sha256",
+                "byteSize"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 59
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "byteSize": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 134217728
+                }
+              }
+            }
+          }
+        }
+      },
+      "CaptureChunkDownload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "url",
+          "expiresAt"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 59
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "FieldError": {
         "type": "object",
         "description": "개별 입력 오류.",
@@ -11442,15 +11521,16 @@
           },
           "archiveAsset": {
             "$ref": "#/components/schemas/AssetRef"
+          },
+          "captureSessionId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
           "captureId",
           "targetType",
           "targetId",
-          "uploadSessionId",
-          "manifestAsset",
-          "imageAssets",
           "latestJobId",
           "createdAt"
         ],
@@ -11582,6 +11662,25 @@
             ],
             "latestJobId": "00000000-0000-4000-8000-000000000050",
             "createdAt": "2026-09-21T03:00:00.000Z"
+          }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "uploadSessionId",
+              "manifestAsset",
+              "imageAssets"
+            ]
+          },
+          {
+            "required": [
+              "captureSessionId"
+            ],
+            "properties": {
+              "targetType": {
+                "const": "LISTING"
+              }
+            }
           }
         ]
       },
@@ -15372,10 +15471,17 @@
             "type": "object",
             "description": "가구 복원 대상의 등록 이름과 v1 카테고리.",
             "properties": {
-              "name": {"$ref": "#/components/schemas/FurnitureCreate/properties/name"},
-              "category": {"$ref": "#/components/schemas/FurnitureCreate/properties/category"}
+              "name": {
+                "$ref": "#/components/schemas/FurnitureCreate/properties/name"
+              },
+              "category": {
+                "$ref": "#/components/schemas/FurnitureCreate/properties/category"
+              }
             },
-            "required": ["name", "category"],
+            "required": [
+              "name",
+              "category"
+            ],
             "additionalProperties": false
           },
           "manifest": {
@@ -15439,19 +15545,19 @@
           "archive": {
             "$ref": "#/components/schemas/DownloadGrant",
             "description": "ZIP 촬영에서 원본 ZIP 다운로드. meta/poses/depth/RoomPlan/USDZ/미리보기 보존. 정규화 manifest의 roomPlanToWorld를 원본 RoomPlan에 한 번 적용."
+          },
+          "captureSession": {
+            "$ref": "#/components/schemas/CaptureChunkSessionManifest"
+          },
+          "chunkDownloads": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "$ref": "#/components/schemas/CaptureChunkDownload"
+            }
           }
         },
-        "required": [
-          "kind",
-          "captureId",
-          "manifest",
-          "images",
-          "measuredDimensions",
-          "depths",
-          "confidences",
-          "roomplan",
-          "roomplanStructure"
-        ],
         "additionalProperties": false,
         "examples": [
           {
@@ -15650,6 +15756,82 @@
             "confidences": [],
             "roomplan": null,
             "roomplanStructure": null
+          }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "kind",
+              "captureId",
+              "manifest",
+              "images",
+              "measuredDimensions",
+              "depths",
+              "confidences",
+              "roomplan",
+              "roomplanStructure"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "captureSession"
+                  ]
+                },
+                {
+                  "required": [
+                    "chunkDownloads"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "kind",
+              "captureId",
+              "captureSession",
+              "chunkDownloads"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "archive"
+                  ]
+                },
+                {
+                  "required": [
+                    "manifest"
+                  ]
+                },
+                {
+                  "required": [
+                    "images"
+                  ]
+                },
+                {
+                  "required": [
+                    "depths"
+                  ]
+                },
+                {
+                  "required": [
+                    "confidences"
+                  ]
+                },
+                {
+                  "required": [
+                    "roomplan"
+                  ]
+                },
+                {
+                  "required": [
+                    "roomplanStructure"
+                  ]
+                }
+              ]
+            }
           }
         ]
       },

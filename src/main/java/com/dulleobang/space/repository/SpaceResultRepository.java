@@ -22,9 +22,20 @@ public class SpaceResultRepository {
         id);
   }
 
+  public boolean currentCapture(UUID capture) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            """
+            SELECT EXISTS(SELECT 1 FROM captures c JOIN listings l ON l.listing_id=c.listing_id
+              WHERE c.capture_id=? AND c.capture_revision=l.capture_revision AND l.deleted_at IS NULL)
+            """,
+            Boolean.class,
+            capture));
+  }
+
   public int spaceVersion(UUID id) {
     return jdbc.queryForObject(
-        "SELECT COALESCE(current_space_version,0)+1 FROM listings WHERE listing_id=?",
+        "SELECT COALESCE(MAX(space_version),0)+1 FROM spaces WHERE listing_id=?",
         Integer.class,
         id);
   }
@@ -57,6 +68,26 @@ public class SpaceResultRepository {
   }
 
   public void space(UUID id, int version, JsonNode bundle, Instant now) {
+    jdbc.update(
+        "UPDATE retired_room_results SET rollback=FALSE WHERE listing_id=? AND rollback", id);
+    jdbc.update(
+        """
+        INSERT INTO retired_room_results(listing_id,space_version,retired_at,rollback)
+        SELECT listing_id,current_space_version,?,TRUE FROM listings
+        WHERE listing_id=? AND current_space_version IS NOT NULL
+        ON CONFLICT (listing_id,space_version) DO UPDATE SET retired_at=EXCLUDED.retired_at,rollback=TRUE
+        """,
+        java.sql.Timestamp.from(now),
+        id);
+    jdbc.update(
+        """
+        UPDATE capture_sessions s SET status='SUPERSEDED',updated_at=?
+        FROM listings l, ai_jobs j
+        WHERE l.listing_id=? AND s.listing_id=l.listing_id AND s.status='DONE' AND j.chunk_session_id=s.session_id
+          AND j.result_version=l.current_space_version AND j.result_type='SPACE'
+        """,
+        java.sql.Timestamp.from(now),
+        id);
     jdbc.update(
         "INSERT INTO spaces(listing_id,space_version,bundle,created_at) VALUES(?,?,?::jsonb,?)",
         id,
