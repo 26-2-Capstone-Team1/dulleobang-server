@@ -4,7 +4,7 @@
 
 ## 실행
 
-Python 3.10 이상과 GPU 환경에서 [방·가구 복원 엔진](https://github.com/26-2-Capstone-Team1/dulleobang-ai-poc)을 준비합니다. 백엔드의 `WORKER_JWT_SECRET`과 같은 값을 접근 권한을 제한한 파일에 보관합니다.
+Python 3.10 이상과 GPU 환경에서 [방·가구 복원 엔진](https://github.com/26-2-Capstone-Team1/dulleobang-ai-server)을 준비합니다. 백엔드의 `WORKER_JWT_SECRET`과 같은 값을 접근 권한을 제한한 파일에 보관합니다.
 
 ```bash
 python -m venv .venv
@@ -17,7 +17,7 @@ python -m venv .venv
   --work-root /path/to/work
 ```
 
-`--furniture-repo`는 `scripts/furniture/run_furniture.sh`와 `self_check.py`를 포함하는 체크아웃입니다. 외부 실행 파일은 `--furniture-engine`으로 연결할 수 있습니다. `--types FURNITURE_RECONSTRUCTION`으로 가구 작업만 처리할 수 있습니다.
+`--furniture-repo`는 `dulleobang_ai/furniture/pipeline.py`가 있는 체크아웃입니다. 외부 실행 파일은 `--furniture-engine`으로 연결할 수 있습니다. `--types FURNITURE_RECONSTRUCTION`으로 가구 작업만 처리할 수 있습니다.
 
 ## 처리 흐름
 
@@ -30,3 +30,12 @@ GPU 작업 없이 워커 단위 테스트를 실행할 수 있습니다.
 ```bash
 python -m unittest discover -s tests -p test_ai_worker.py
 ```
+
+## 방 촬영 직접 업로드 처리
+
+워커는 대기열에 `X-Capture-Protocol: 2`로 새 입력 지원을 알립니다. 작업을 가져오기 전에 입력 크기의 5배 이상 여유가 있는지 확인합니다. 기존 ZIP 입력도 지원합니다.
+
+- 묶음마다 다운로드 결과를 SHA-256으로 확인합니다. 재시도 시 검증된 묶음을 재사용하고, 서명 URL이 만료되면 하트비트로 다시 받습니다.
+- `python -m dulleobang_ai.capture merge_chunks --session session.json --chunks DIR --out CAPTURE_DIR`로 촬영을 합친 뒤 `python -m dulleobang_ai.run_room --capture capture_<id8> --capture-dir CAPTURE_DIR --gpu $GPU_INDEX`를 실행합니다. `ART`에 AI의 데이터·모델이 준비돼 있어야 합니다.
+- 내보내기를 변환하고 모든 결과의 업로드를 마친 뒤 완료를 보고합니다. 성공과 실패 모두 `python -m dulleobang_ai.run_room --capture capture_<id8> --clean`을 실행합니다. 워커 시작 시 6시간 넘게 활동이 없는 작업 폴더를 정리합니다.
+- AI 종료 코드 2는 재촬영이 필요한 입력 오류, 3은 재시도할 수 있는 의존성 오류입니다.

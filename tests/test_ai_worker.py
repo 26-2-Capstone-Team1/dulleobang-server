@@ -173,7 +173,7 @@ class PublicationTest(unittest.TestCase):
 
         def put(url, *, content, **_):
             role = url.rsplit("/", 1)[-1]
-            self.assertEqual(content, artifacts[role])
+            self.assertEqual(content.read(), artifacts[role])
             events.append(role)
             return httpx.Response(200, request=httpx.Request("PUT", url))
 

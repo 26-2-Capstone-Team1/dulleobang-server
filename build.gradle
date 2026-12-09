@@ -28,3 +28,16 @@ dependencies {
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 dependencyLocking { lockAllConfigurations() }
+
+sourceSets {
+    captureIntegration {
+        compileClasspath = sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath = output + sourceSets.main.runtimeClasspath
+    }
+}
+tasks.register('captureIntegrationTest', JavaExec) {
+    group = 'verification'
+    description = 'Run the capture API against a disposable PostgreSQL database with fake GCS.'
+    classpath = sourceSets.captureIntegration.runtimeClasspath
+    mainClass = 'verification.ChunkCaptureProbe'
+}
