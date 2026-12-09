@@ -26,12 +26,6 @@ public class GcsCredentials {
     return accessToken;
   }
 
-  public String identity(String audience) {
-    return new String(
-        metadata("identity?audience=" + GcsClient.encode(audience) + "&format=full"),
-        java.nio.charset.StandardCharsets.UTF_8);
-  }
-
   private byte[] metadata(String query) {
     try {
       var request =

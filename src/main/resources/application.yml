@@ -36,4 +36,3 @@ dulleobang:
     accept-new-sessions: ${GCS_CAPTURE_SESSIONS_ENABLED:true}
     bucket: ${GCS_BUCKET:dulleobang-capstone-files}
     signer: ${GCS_SIGNER_SERVICE_ACCOUNT:}
-    verifier: ${GCS_CAPTURE_VERIFIER_URL:}

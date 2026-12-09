@@ -19,9 +19,10 @@ public final class ChunkCapture {
       Instant updated,
       Integer chunkCount,
       Integer frameCount,
-      long reservedBytes) {}
+      long reservedBytes,
+      String cancelReason) {}
 
-  public record Part(int index, long byteSize, String sha256, Long generation) {}
+  public record Part(int index, long byteSize, String sha256, String crc32c, Long generation) {}
 
   public record Finish(int chunkCount, int frameCount, java.util.List<ExpectedPart> chunks) {}
 

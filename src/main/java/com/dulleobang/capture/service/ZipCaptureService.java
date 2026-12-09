@@ -1,5 +1,6 @@
 package com.dulleobang.capture.service;
 
+import com.dulleobang.capture.domain.CaptureLimits;
 import com.dulleobang.common.idempotency.*;
 import com.dulleobang.common.idempotency.service.IdempotencyService;
 import com.dulleobang.common.json.StrictJson;
@@ -49,7 +50,9 @@ public class ZipCaptureService {
   public StoredResponse submit(
       UUID actor, String type, UUID id, String path, String key, InputStream input) {
     access.owned(actor, type, id);
-    try (var archive = spool.copy(input, 2L * 1024 * 1024 * 1024)) {
+    boolean room = type.equals("LISTING");
+    long limit = room ? CaptureLimits.MAX_ROOM_ZIP_BYTES : CaptureLimits.MAX_FURNITURE_ZIP_BYTES;
+    try (var archive = spool.copy(input, limit)) {
       return idempotency.execute(
           actor.toString(),
           "POST",
@@ -62,7 +65,7 @@ public class ZipCaptureService {
             access.owned(actor, type, id);
           },
           () -> {
-            try (var prepared = validator.prepare(archive.path(), type.equals("LISTING"))) {
+            try (var prepared = validator.prepare(archive.path(), room)) {
               UUID session = ingestion.ingest(actor, type, id, prepared.files());
               var file =
                   new AssetFile(

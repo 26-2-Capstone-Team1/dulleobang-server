@@ -1,5 +1,6 @@
 package com.dulleobang.capture.service;
 
+import static com.dulleobang.capture.domain.CaptureLimits.*;
 import static com.dulleobang.capture.domain.ChunkCapture.*;
 
 import com.dulleobang.capture.repository.CaptureRepository;
@@ -76,7 +77,18 @@ public class ChunkCaptureService {
     return !session.updated().plus(Duration.ofDays(1)).isAfter(now);
   }
 
+  private void assertNotCancelled(Session session) {
+    if (session.status().equals("CANCELLED")) {
+      String code =
+          "REPLACED".equals(session.cancelReason())
+              ? "CAPTURE_SUPERSEDED"
+              : "UPLOAD_SESSION_CANCELLED";
+      throw new ApiException(409, code);
+    }
+  }
+
   private void open(Session session, Instant now) {
+    assertNotCancelled(session);
     if (!session.status().equals("OPEN") || expired(session, now))
       throw new ApiException(409, "CAPTURE_SESSION_NOT_OPEN");
   }
@@ -86,8 +98,10 @@ public class ChunkCaptureService {
     var body = new LinkedHashMap<String, Object>();
     body.put("sessionId", session.id());
     body.put("status", status);
+    if (session.cancelReason() != null) body.put("cancelReason", session.cancelReason());
     body.put("maxChunkBytes", MAX_CHUNK_BYTES);
     body.put("maxChunks", MAX_CHUNKS);
+    body.put("maxFrameCount", MAX_ROOM_FRAMES);
     body.put("maxSessionBytes", MAX_SESSION_BYTES);
     body.put("expiresAt", ApiTime.format(session.updated().plus(Duration.ofDays(1))));
     body.put(
@@ -115,7 +129,7 @@ public class ChunkCaptureService {
           var now = clock.instant();
           for (UUID old : sessions.openForListing(listing)) {
             var prior = sessions.find(old, true).orElseThrow();
-            if (sessions.move(old, "OPEN", "CANCELLED", now)) sessions.schedule(prior, now, now);
+            if (sessions.cancel(old, "OPEN", "REPLACED", now)) sessions.schedule(prior, now, now);
           }
           UUID id = UUID.randomUUID();
           sessions.insert(id, listing, actor, sessions.beginRevision(listing), now);
@@ -137,7 +151,7 @@ public class ChunkCaptureService {
   }
 
   public Map<String, Object> grant(
-      UUID actor, UUID listing, UUID id, int index, long bytes, String sha) {
+      UUID actor, UUID listing, UUID id, int index, long bytes, String sha, String crc32c) {
     tx.executeWithoutResult(
         status -> {
           var value = session(actor, listing, id, true);
@@ -146,22 +160,30 @@ public class ChunkCaptureService {
           validateIndex(index);
           if (bytes < 1 || bytes > MAX_CHUNK_BYTES)
             throw new ApiException(413, "CAPTURE_CHUNK_TOO_LARGE");
-          if (sha == null || !sha.matches("[0-9a-f]{64}"))
+          if (sha == null
+              || !sha.matches("[0-9a-f]{64}")
+              || crc32c == null
+              || !crc32c.matches("[A-Za-z0-9+/]{5}[AQgw]=="))
             throw new ApiException(422, "VALIDATION_FAILED");
           var existing = sessions.chunk(id, index);
           if (existing.isPresent()) {
             var part = existing.orElseThrow();
-            if (part.byteSize() != bytes || !part.sha256().equals(sha))
+            if (part.byteSize() != bytes
+                || !part.sha256().equals(sha)
+                || (part.crc32c() != null && !part.crc32c().equals(crc32c)))
               throw new ApiException(409, "CAPTURE_CHUNK_CONFLICT");
+            if (part.generation() != null)
+              throw new ApiException(409, "CAPTURE_CHUNK_ALREADY_UPLOADED");
+            if (part.crc32c() == null) sessions.initializeChecksum(id, index, crc32c);
           } else {
             if (value.reservedBytes() + bytes > MAX_SESSION_BYTES)
               throw new ApiException(413, "CAPTURE_SESSION_TOO_LARGE");
-            sessions.reserve(id, index, bytes, sha);
+            sessions.reserve(id, index, bytes, sha, crc32c);
           }
           sessions.touch(id, now, true);
         });
     String key = key(listing, id, index);
-    var grant = gcs.resumable(key);
+    var grant = gcs.resumable(key, bytes, crc32c);
     open(session(actor, listing, id, false), clock.instant());
     return Map.of(
         "index",
@@ -180,8 +202,8 @@ public class ChunkCaptureService {
 
   public Map<String, Object> completeChunk(UUID actor, UUID listing, UUID id, int index) {
     var before = session(actor, listing, id, false);
-    if (Set.of("CANCELLED", "EXPIRED").contains(before.status()))
-      throw new ApiException(409, "CAPTURE_SESSION_NOT_OPEN");
+    assertNotCancelled(before);
+    if (before.status().equals("EXPIRED")) throw new ApiException(409, "CAPTURE_SESSION_NOT_OPEN");
     validateIndex(index);
     var part =
         sessions
@@ -191,8 +213,9 @@ public class ChunkCaptureService {
         && (!before.status().equals("OPEN") || !expired(before, clock.instant())))
       return verified(part);
     open(before, clock.instant());
+    if (part.crc32c() == null) throw new ApiException(409, "CAPTURE_CHUNK_NOT_RESERVED");
     var object =
-        gcs.verifyChunk(key(listing, id, index), part.byteSize(), part.sha256())
+        gcs.verifyChunk(key(listing, id, index), part.byteSize(), part.crc32c())
             .orElseThrow(() -> new ApiException(409, "UPLOAD_INCOMPLETE"));
     return tx.execute(
         status -> {
@@ -242,7 +265,8 @@ public class ChunkCaptureService {
           open(value, now);
           if (form.chunkCount() < 1
               || form.chunkCount() > MAX_CHUNKS
-              || form.frameCount() < 1
+              || form.frameCount() < MIN_ROOM_FRAMES
+              || form.frameCount() > MAX_ROOM_FRAMES
               || form.chunks() == null
               || form.chunks().size() != form.chunkCount())
             throw new ApiException(422, "VALIDATION_FAILED");
@@ -296,10 +320,11 @@ public class ChunkCaptureService {
     tx.executeWithoutResult(
         status -> {
           var value = session(actor, listing, id, true);
-          if (value.status().equals("CANCELLED")) return;
+          if ("USER_CANCELLED".equals(value.cancelReason())) return;
           var now = clock.instant();
           open(value, now);
-          if (sessions.move(id, "OPEN", "CANCELLED", now)) sessions.schedule(value, now, now);
+          if (sessions.cancel(id, "OPEN", "USER_CANCELLED", now))
+            sessions.schedule(value, now, now);
         });
   }
 }

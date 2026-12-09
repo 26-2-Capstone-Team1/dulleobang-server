@@ -13,8 +13,7 @@ import zipfile
 
 import httpx
 from ai_worker import room
-from ai_worker.failures import InvalidEngineData
-from capture_verifier.server import BUCKET, verify
+from ai_worker.failures import InvalidCapture, InvalidEngineData, failure_for
 
 
 class ChunkInputTest(unittest.TestCase):
@@ -22,11 +21,12 @@ class ChunkInputTest(unittest.TestCase):
         self.session = str(uuid4())
         self.data = b"capture data"
         self.part = {"index": 0, "byteSize": len(self.data), "sha256": hashlib.sha256(self.data).hexdigest()}
-        self.manifest = {"sessionId": self.session, "chunkCount": 1, "frameCount": 12, "chunks": [self.part]}
+        self.manifest = {"sessionId": self.session, "chunkCount": 1, "frameCount": 3813, "chunks": [self.part]}
 
     def test_manifest_rejects_missing_or_unordered_chunks(self):
         self.assertEqual(room.manifest_for({"captureSession": self.manifest}), self.manifest)
-        for manifest in (dict(self.manifest, chunkCount=2), dict(self.manifest, chunks=[dict(self.part, index=1)])):
+        for manifest in (dict(self.manifest, chunkCount=2), dict(self.manifest, frameCount=6001),
+                         dict(self.manifest, chunks=[dict(self.part, index=1)])):
             with self.assertRaises(InvalidEngineData):
                 room.manifest_for({"captureSession": manifest})
 
@@ -79,6 +79,13 @@ class ChunkInputTest(unittest.TestCase):
             if command[2] == "dulleobang_ai.capture":
                 manifest_file = Path(command[command.index("--session") + 1])
                 self.assertEqual(json.loads(manifest_file.read_text()), dict(self.manifest, chunks=[part]))
+                capture = Path(command[command.index("--out") + 1])
+                capture.mkdir()
+                (capture / "meta.json").write_text(json.dumps(
+                    {"frameCount": self.manifest["frameCount"], "captureId": str(uuid4())}))
+            else:
+                capture = Path(command[command.index("--capture-dir") + 1])
+                self.assertEqual(json.loads((capture / "meta.json").read_text())["captureId"], self.session)
 
         def clean(command, **_kwargs):
             steps.append(command[-1])
@@ -131,18 +138,20 @@ class ChunkInputTest(unittest.TestCase):
             with patch.object(room.shutil, "disk_usage", return_value=SimpleNamespace(free=49)):
                 self.assertFalse(room.enough_space(root, 10))
 
-    def test_verifier_reads_only_signed_bucket_capture_objects(self):
-        opener = Mock()
-        opener.open.return_value = io.BytesIO(self.data)
-        url = f"https://storage.googleapis.com/{BUCKET}/captures/{uuid4()}/{self.session}/chunk-0000.zip?X-Goog-Signature=abc"
-        self.assertEqual(verify(url, len(self.data), opener),
-                         {"byteSize": len(self.data), "sha256": self.part["sha256"]})
-        opener.reset_mock()
-        for bad in (url.replace("storage.googleapis.com", "localhost"),
-                    url.replace("/captures/", "/results/"), url.split("?")[0]):
-            with self.assertRaises(ValueError):
-                verify(bad, len(self.data), opener)
-        opener.open.assert_not_called()
+    def test_merged_capture_resume_boundaries_are_frame_ids(self):
+        with TemporaryDirectory() as tmp:
+            capture = Path(tmp)
+            (capture / "poses.json").write_text(json.dumps([{"frameId": i} for i in (0, 1840, 1860)]))
+            meta = capture / "meta.json"
+            meta.write_text(json.dumps({"resumed": [{"atFrame": 1840}, {"atFrame": 1860}]}))
+            room.validate_resume(capture)
+            for bad in (True, [{"atFrame": 0}], [{"atFrame": 1839}],
+                        [{"atFrame": 1860}, {"atFrame": 1840}]):
+                meta.write_text(json.dumps({"resumed": bad}))
+                with self.assertRaises(InvalidCapture) as error:
+                    room.validate_resume(capture)
+                code, _, retryable = failure_for(error.exception, "ROOM_RECONSTRUCTION")
+                self.assertEqual((code, retryable), ("INVALID_CAPTURE", False))
 
 
 if __name__ == "__main__":

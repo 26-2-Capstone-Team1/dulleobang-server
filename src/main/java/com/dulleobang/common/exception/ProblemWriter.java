@@ -18,15 +18,19 @@ public class ProblemWriter {
         "urn:dulleobang:problem:" + code.toLowerCase(java.util.Locale.ROOT),
         HttpStatus.valueOf(status).getReasonPhrase(),
         status,
-        code,
-        request.getRequestURI(),
         switch (code) {
           case "CAPTURE_CHUNK_TOO_LARGE" -> "촬영 묶음은 128 MiB 이하로 나눠 주세요.";
           case "CAPTURE_CHUNK_LIMIT" -> "촬영 묶음은 최대 60개까지 올릴 수 있습니다.";
           case "CAPTURE_SESSION_TOO_LARGE" -> "촬영 한 건에 최대 6 GB까지 올릴 수 있습니다.";
+          case "UPLOAD_SESSION_CANCELLED" -> "사용자가 취소한 촬영입니다.";
+          case "CAPTURE_SUPERSEDED" -> "같은 매물에서 새 촬영을 시작해 이 촬영은 종료됐습니다.";
+          case "CAPTURE_CHUNK_CONFLICT" -> "같은 촬영 묶음 번호에 다른 파일이 등록되어 있습니다.";
+          case "CAPTURE_CHUNK_ALREADY_UPLOADED" -> "이미 업로드된 촬영 묶음입니다. 완료 상태를 확인해 주세요.";
           case "CAPTURE_SESSION_NOT_OPEN" -> "종료된 촬영 세션입니다. 새로 촬영해 주세요.";
           default -> code;
         },
+        request.getRequestURI(),
+        code,
         id,
         List.of());
   }

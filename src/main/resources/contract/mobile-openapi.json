@@ -5,6 +5,62 @@
     "version": "2.0.0"
   },
   "paths": {
+    "/api/listings/drafts": {
+      "post": {
+        "operationId": "createListingDraft",
+        "summary": "촬영용 매물 초안 생성",
+        "description": "매물 정보 없이 소유자 전용 초안을 만듭니다. 같은 Idempotency-Key는 같은 초안을 반환합니다.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "초안 생성",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingDraftCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
     "/api/listings/{listing}/capture-sessions": {
       "post": {
         "operationId": "openCaptureSession",
@@ -4554,7 +4610,7 @@
       "post": {
         "operationId": "createUploadSession",
         "summary": "업로드 세션 생성",
-        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~1000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일3003,세션5GiB. 서명PUT은binary원문.",
+        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~6000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일18003,세션5GiB. 서명PUT은binary원문.",
         "tags": [
           "파일·촬영"
         ],
@@ -6370,12 +6426,31 @@
   },
   "components": {
     "schemas": {
+      "ListingDraftCreated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "listingId",
+          "status"
+        ],
+        "properties": {
+          "listingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "const": "DRAFT",
+            "type": "string"
+          }
+        }
+      },
       "CaptureChunkReservation": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "byteSize",
-          "sha256"
+          "sha256",
+          "crc32c"
         ],
         "properties": {
           "byteSize": {
@@ -6385,6 +6460,11 @@
           "sha256": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          },
+          "crc32c": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{5}[AQgw]==$",
+            "description": "ZIP CRC32C in base64, as four big-endian bytes."
           }
         }
       },
@@ -6439,10 +6519,12 @@
           },
           "url": {
             "type": "string",
-            "format": "uri"
+            "format": "uri",
+            "description": "GCS resumable session URI. Send the ZIP directly with PUT; treat this URI as a secret."
           },
           "method": {
-            "const": "POST"
+            "type": "string",
+            "const": "PUT"
           },
           "headers": {
             "type": "object",
@@ -6472,7 +6554,8 @@
           },
           "frameCount": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 30,
+            "maximum": 6000
           },
           "chunks": {
             "type": "array",
@@ -6511,7 +6594,8 @@
           "maxSessionBytes",
           "expiresAt",
           "chunks",
-          "jobId"
+          "jobId",
+          "maxFrameCount"
         ],
         "properties": {
           "sessionId": {
@@ -6587,6 +6671,18 @@
           "frameCount": {
             "type": "integer",
             "minimum": 1
+          },
+          "maxFrameCount": {
+            "type": "integer",
+            "const": 6000
+          },
+          "cancelReason": {
+            "type": "string",
+            "enum": [
+              "USER_CANCELLED",
+              "REPLACED",
+              "LISTING_DELETED"
+            ]
           }
         }
       },
@@ -6672,7 +6768,8 @@
           },
           "frameCount": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 30,
+            "maximum": 6000
           },
           "chunks": {
             "type": "array",
@@ -8505,7 +8602,7 @@
       },
       "UploadSessionCreate": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~6000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "purpose": {
             "type": "string",
@@ -8535,7 +8632,7 @@
               "$ref": "#/components/schemas/UploadFileInput"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -8731,7 +8828,7 @@
       },
       "UploadSession": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~6000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "uploadSessionId": {
             "type": "string",
@@ -8776,7 +8873,7 @@
               "$ref": "#/components/schemas/UploadFile"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           },
           "expiresAt": {
@@ -9031,7 +9128,7 @@
               "$ref": "#/components/schemas/UploadGrant"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -9330,7 +9427,7 @@
               "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": "",
             "uniqueItems": true
           }
@@ -9357,7 +9454,7 @@
               "$ref": "#/components/schemas/UploadGrant"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -9481,7 +9578,7 @@
               "$ref": "#/components/schemas/AssetRef"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "latestJobId": {
@@ -9879,7 +9976,7 @@
               "$ref": "#/components/schemas/CameraFrame"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "roomPlanToWorld": {
@@ -13043,7 +13140,8 @@
               "INVALID_ARTIFACT",
               "WORKER_TIMEOUT",
               "DEPENDENCY_UNAVAILABLE",
-              "INTERNAL_ERROR"
+              "INTERNAL_ERROR",
+              "INVALID_CAPTURE"
             ],
             "description": ""
           },
@@ -13531,7 +13629,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "measuredDimensions": {
@@ -13550,7 +13648,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 0,
-            "maxItems": 1000
+            "maxItems": 6000
           },
           "confidences": {
             "type": "array",
@@ -13558,7 +13656,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 0,
-            "maxItems": 1000
+            "maxItems": 6000
           },
           "roomplan": {
             "anyOf": [
@@ -16846,16 +16944,27 @@
             "type": "string"
           },
           "location": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "dealType": {
             "enum": [
               "MONTHLY",
-              "JEONSE"
+              "JEONSE",
+              null
             ]
           },
           "price": {
-            "$ref": "#/components/schemas/MobilePrice"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MobilePrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "maintenanceFee": {
             "type": [
@@ -16864,13 +16973,22 @@
             ]
           },
           "latitude": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "longitude": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "area": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "rentalOptions": {
             "type": "array",

@@ -30,13 +30,15 @@ public class MobileListingMapper {
             .toList();
     return new ListingResponse(
         uuid(value, "listingId"),
-        location.path("roadAddress").asText(),
-        new ListingResponse.Price(money(price, "deposit"), money(price, "monthlyRent")),
+        text(location, "roadAddress"),
+        price.hasNonNull("deposit")
+            ? new ListingResponse.Price(money(price, "deposit"), money(price, "monthlyRent"))
+            : null,
         money(price, "maintenanceFee"),
-        price.path("leaseType").asText(),
-        location.path("latitude").doubleValue(),
-        location.path("longitude").doubleValue(),
-        value.path("exclusiveAreaM2").doubleValue(),
+        text(price, "leaseType"),
+        decimal(location, "latitude"),
+        decimal(location, "longitude"),
+        decimal(value, "exclusiveAreaM2"),
         options,
         photos,
         photos.isEmpty() ? null : photos.getFirst(),
@@ -63,6 +65,10 @@ public class MobileListingMapper {
         text(value, "description"),
         text(location, "detailAddress"),
         text(location, "regionCode"));
+  }
+
+  private Double decimal(JsonNode value, String field) {
+    return value.hasNonNull(field) ? value.get(field).doubleValue() : null;
   }
 
   private BigDecimal money(JsonNode value, String field) {

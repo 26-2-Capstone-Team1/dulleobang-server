@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class GcsClient {
-  public record Blob(String key, long generation, long byteSize) {}
+  public record Blob(String key, long generation, long byteSize, String crc32c) {}
 
   public record Grant(String url, String method, Map<String, String> headers, Instant expiresAt) {}
 
@@ -31,7 +31,6 @@ public class GcsClient {
   private static final long MAX_ARTIFACT_BYTES = 256L * 1024 * 1024;
   private final String bucket;
   private final String signer;
-  private final String verifier;
   private final boolean enabled;
   private final GcsCredentials credentials;
   private final Clock clock;
@@ -43,38 +42,52 @@ public class GcsClient {
       Clock clock,
       @Value("${dulleobang.gcs.enabled:false}") boolean enabled,
       @Value("${dulleobang.gcs.bucket:dulleobang-capstone-files}") String bucket,
-      @Value("${dulleobang.gcs.signer:}") String signer,
-      @Value("${dulleobang.gcs.verifier:}") String verifier) {
+      @Value("${dulleobang.gcs.signer:}") String signer) {
     this.credentials = credentials;
     this.clock = clock;
     this.enabled = enabled;
     this.bucket = bucket;
     this.signer = signer;
-    this.verifier = verifier.replaceAll("/+$", "");
-    if (enabled
-        && (!bucket.matches("[a-z0-9][a-z0-9._-]+")
-            || !signer.matches("[^@ /]+@[^@ /]+")
-            || !this.verifier.matches("https://[a-zA-Z0-9.-]+(?::[0-9]+)?")))
-      throw new IllegalArgumentException(
-          "GCS requires a bucket, signing service account and HTTPS verifier origin");
+    if (enabled && (!bucket.matches("[a-z0-9][a-z0-9._-]+") || !signer.matches("[^@ /]+@[^@ /]+")))
+      throw new IllegalArgumentException("GCS requires a bucket and signing service account");
   }
 
   public boolean enabled() {
     return enabled;
   }
 
-  public Grant resumable(String key) {
-    return sign(
-        key,
-        "POST",
-        Map.of(),
-        Map.of(
-            "content-type",
-            "application/zip",
-            "x-goog-resumable",
-            "start",
-            "x-goog-if-generation-match",
-            "0"));
+  public Grant resumable(String key, long byteSize, String crc32c) {
+    if (!enabled) throw new ApiException(503, "GCS_NOT_CONFIGURED");
+    var url =
+        "https://"
+            + HOST
+            + "/upload/storage/v1/b/"
+            + encode(bucket)
+            + "/o?"
+            + query(Map.of("uploadType", "resumable", "name", key, "ifGenerationMatch", "0"));
+    var metadata = StrictJson.stringify(Map.of("contentType", "application/zip", "crc32c", crc32c));
+    var request =
+        HttpRequest.newBuilder(URI.create(url))
+            .header("Authorization", "Bearer " + credentials.accessToken())
+            .header("Content-Type", "application/json")
+            .header("X-Upload-Content-Type", "application/zip")
+            .header("X-Upload-Content-Length", Long.toString(byteSize))
+            .timeout(Duration.ofSeconds(20))
+            .POST(HttpRequest.BodyPublishers.ofString(metadata))
+            .build();
+    var response = send(request, HttpResponse.BodyHandlers.discarding());
+    if (response.statusCode() == 412) throw new ApiException(409, "CAPTURE_CHUNK_ALREADY_UPLOADED");
+    if (response.statusCode() != 200 && response.statusCode() != 201)
+      throw new ApiException(503, "GCS_UNAVAILABLE");
+    var location =
+        response
+            .headers()
+            .firstValue("Location")
+            .map(URI::create)
+            .filter(uri -> "https".equals(uri.getScheme()) && HOST.equals(uri.getAuthority()))
+            .orElseThrow(() -> new ApiException(503, "GCS_UNAVAILABLE"));
+    return new Grant(
+        location.toString(), "PUT", Map.of(), clock.instant().plus(Duration.ofDays(7)));
   }
 
   public Grant upload(String key, long size, String mime) {
@@ -191,30 +204,18 @@ public class GcsClient {
   }
 
   private Blob blob(String key, JsonNode data) {
-    return new Blob(key, data.path("generation").asLong(), data.path("size").asLong());
+    return new Blob(
+        key,
+        data.path("generation").asLong(),
+        data.path("size").asLong(),
+        data.path("crc32c").asText());
   }
 
-  public Optional<Blob> verifyChunk(String key, long size, String sha) {
+  public Optional<Blob> verifyChunk(String key, long size, String crc32c) {
     var found = locate(key);
     if (found.isEmpty()) return found;
     var object = found.orElseThrow();
-    boolean valid = object.byteSize() == size;
-    if (valid) {
-      String body =
-          StrictJson.stringify(
-              Map.of("url", download(key, object.generation()).url(), "byteSize", size));
-      var request =
-          HttpRequest.newBuilder(URI.create(verifier + "/verify"))
-              .header("Authorization", "Bearer " + credentials.identity(verifier))
-              .header("Content-Type", "application/json")
-              .timeout(Duration.ofSeconds(90))
-              .POST(HttpRequest.BodyPublishers.ofString(body))
-              .build();
-      var reply = json(request, 200);
-      valid =
-          reply.path("sha256").asText().equals(sha) && reply.path("byteSize").asLong(-1) == size;
-    }
-    if (!valid) {
+    if (object.byteSize() != size || !crc32c.equals(object.crc32c())) {
       delete(object);
       throw new ApiException(422, "CHECKSUM_MISMATCH");
     }

@@ -43,10 +43,10 @@ def download(grant, target, check=None):
         raise ValueError('Input checksum mismatch')
 
 
-def extract(archive, target):
+def extract(archive, target, *, max_entries=7000):
     with zipfile.ZipFile(archive) as source:
         entries = source.infolist()
-        if len(entries)>7000 or sum(e.file_size for e in entries)>5*1024**3:
+        if len(entries) > max_entries or sum(e.file_size for e in entries)>5*1024**3:
             raise ValueError('Capture archive limits exceeded')
         seen=set()
         for entry in entries:

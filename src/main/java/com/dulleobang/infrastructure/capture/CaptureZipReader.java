@@ -28,7 +28,7 @@ public class CaptureZipReader {
     Path directory = spool.newDirectory();
     var files = new ArrayList<CaptureInputFile>();
     try {
-      ZipDirectoryValidator.validate(archive);
+      ZipDirectoryValidator.validate(archive, room);
       try (var zip = new ZipFile(archive.toFile(), Charset.forName("IBM437"))) {
         var entries = CaptureArchiveReader.entries(zip);
         normalizer.normalize(new CaptureArchiveContext(zip, entries, directory, files), room);

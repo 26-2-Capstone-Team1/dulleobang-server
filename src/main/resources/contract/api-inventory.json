@@ -12,6 +12,12 @@
   "routes": [
     {
       "method": "POST",
+      "path": "/api/listings/drafts",
+      "audience": "mobile",
+      "operationId": "createListingDraft"
+    },
+    {
+      "method": "POST",
       "path": "/api/listings/{listing}/capture-sessions",
       "audience": "mobile",
       "operationId": "openCaptureSession"

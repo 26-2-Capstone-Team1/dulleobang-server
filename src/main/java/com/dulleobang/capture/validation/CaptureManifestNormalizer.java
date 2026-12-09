@@ -28,6 +28,7 @@ public class CaptureManifestNormalizer {
     var meta = archive.json("meta.json", true);
     var poses = archive.json("poses.json", true);
     profile(meta, poses, room);
+    if (room) CaptureResumeMetadata.validate(meta, poses);
     var rawRoom = archive.json("roomplan.json", false);
     var structure = archive.json("roomplan_structure.json", false);
     if (rawRoom != null) {
@@ -62,8 +63,9 @@ public class CaptureManifestNormalizer {
     require(
         meta.isObject()
             && poses.isArray()
-            && poses.size() >= (room ? 30 : 12)
-            && poses.size() <= (room ? 1000 : 300),
+            && poses.size() >= (room ? CaptureLimits.MIN_ROOM_FRAMES : 12)
+            && poses.size()
+                <= (room ? CaptureLimits.MAX_ROOM_FRAMES : CaptureLimits.MAX_FURNITURE_FRAMES),
         "INVALID_CAPTURE_METADATA");
     require(
         meta.path("kind").asText().equals(room ? "room" : "furniture")

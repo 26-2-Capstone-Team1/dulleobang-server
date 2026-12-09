@@ -6,8 +6,9 @@ import static com.dulleobang.capture.domain.ChunkCapture.prefix;
 import com.dulleobang.DulleobangApplication;
 import com.dulleobang.auth.service.JwtTokenIssuer;
 import com.dulleobang.capture.service.ChunkCaptureCleanup;
-import com.dulleobang.common.exception.ApiException;
+import com.dulleobang.capture.validation.CaptureCoordinates;
 import com.dulleobang.common.json.StrictJson;
+import com.dulleobang.infrastructure.capture.CaptureZipReader;
 import com.dulleobang.infrastructure.storage.GcsClient;
 import com.dulleobang.infrastructure.storage.GcsCredentials;
 import com.dulleobang.job.repository.JobRepository;
@@ -17,11 +18,16 @@ import com.dulleobang.space.repository.SpaceResultRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.stream.IntStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.*;
@@ -35,14 +41,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class ChunkCaptureProbe {
   private static final String HASH = "a".repeat(64);
   private static final String OTHER = "b".repeat(64);
-  private static final String RESERVE = json(Map.of("byteSize", 512, "sha256", HASH));
+  private static final int FRAME_COUNT = 3813;
+  private static final String CRC = "AAAAAA==";
+  private static final String OTHER_CRC = "AAAAAQ==";
+  private static final String RESERVE =
+      json(Map.of("byteSize", 512, "sha256", HASH, "crc32c", CRC));
   private static final String FINISH =
       json(
           Map.of(
               "chunkCount",
               1,
               "frameCount",
-              12,
+              FRAME_COUNT,
               "chunks",
               List.of(Map.of("index", 0, "sha256", HASH))));
   private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -58,10 +68,10 @@ public final class ChunkCaptureProbe {
 
   static final class FakeGcs extends GcsClient {
     final Set<String> deleted = ConcurrentHashMap.newKeySet();
-    volatile String objectHash;
+    volatile String objectCrc;
 
     FakeGcs(GcsCredentials credentials, Clock clock) {
-      super(credentials, clock, false, "", "", "");
+      super(credentials, clock, false, "", "");
     }
 
     @Override
@@ -70,12 +80,13 @@ public final class ChunkCaptureProbe {
     }
 
     @Override
-    public Grant resumable(String key) {
+    public Grant resumable(String key, long bytes, String crc32c) {
+      require(bytes > 0 && CRC.equals(crc32c), "reservation did not pass size and CRC to GCS");
       return new Grant(
-          "https://storage.googleapis.com/test/" + key,
-          "POST",
-          Map.of("x-goog-resumable", "start", "x-goog-if-generation-match", "0"),
-          Instant.now().plusSeconds(900));
+          "https://storage.googleapis.com/test/" + key + "?upload_id=probe",
+          "PUT",
+          Map.of(),
+          Instant.now().plusSeconds(7 * 86400));
     }
 
     @Override
@@ -88,13 +99,18 @@ public final class ChunkCaptureProbe {
     }
 
     @Override
-    public Optional<Blob> verifyChunk(String key, long bytes, String sha) {
-      if (objectHash == null) return Optional.empty();
-      if (!sha.equals(objectHash)) {
-        objectHash = null;
-        throw new ApiException(422, "CHECKSUM_MISMATCH");
-      }
-      return Optional.of(new Blob(key, 42, bytes));
+    public Optional<Blob> locate(String key) {
+      return objectCrc == null ? Optional.empty() : Optional.of(new Blob(key, 42, 512, objectCrc));
+    }
+
+    @Override
+    public void hold(Blob blob, boolean active) {
+      require(active && CRC.equals(blob.crc32c()), "invalid checksum was held");
+    }
+
+    @Override
+    public void delete(Blob blob) {
+      objectCrc = null;
     }
 
     @Override
@@ -159,7 +175,7 @@ public final class ChunkCaptureProbe {
 
   UUID finish(String path, FakeGcs gcs) throws Exception {
     call("POST", path + "/chunks/0", RESERVE).expect(200);
-    gcs.objectHash = HASH;
+    gcs.objectCrc = CRC;
     call("PUT", path + "/chunks/0/complete", null).expect(200);
     return UUID.fromString(
         call("POST", path + "/complete", FINISH).expect(202).path("jobId").asText());
@@ -187,19 +203,34 @@ public final class ChunkCaptureProbe {
     call(
             "POST",
             original + "/chunks/0",
-            "{\"byteSize\":18446744073709551617,\"sha256\":\"" + HASH + "\"}")
+            "{\"byteSize\":18446744073709551617,\"sha256\":\""
+                + HASH
+                + "\",\"crc32c\":\""
+                + CRC
+                + "\"}")
         .expect(413);
     var pending = call("POST", original + "/complete", FINISH).expect(409);
     require(pending.path("missingChunks").path(0).asInt(-1) == 0, "missing chunk absent");
     var grant = call("POST", original + "/chunks/0", RESERVE).expect(200);
-    require(grant.path("method").asText().equals("POST"), "wrong resumable method");
+    require(
+        grant.path("method").asText().equals("PUT")
+            && grant.path("url").asText().contains("upload_id"),
+        "wrong resumable method");
     call("POST", original + "/chunks/0", RESERVE).expect(200);
-    call("POST", original + "/chunks/0", RESERVE.replace(HASH, OTHER)).expect(409);
+    require(
+        call("POST", original + "/chunks/0", RESERVE.replace(HASH, OTHER))
+            .expect(409)
+            .path("code")
+            .asText()
+            .equals("CAPTURE_CHUNK_CONFLICT"),
+        "hash conflict was not identified");
+    call("POST", original + "/chunks/0", RESERVE.replace(CRC, OTHER_CRC)).expect(409);
+    call("POST", original + "/complete", FINISH.replace("3813", "6001")).expect(422);
     call("PUT", original + "/chunks/0/complete", null).expect(409);
-    gcs.objectHash = OTHER;
+    gcs.objectCrc = OTHER_CRC;
     call("PUT", original + "/chunks/0/complete", null).expect(422);
-    require(gcs.objectHash == null, "bad generation wasn't deleted");
-    gcs.objectHash = HASH;
+    require(gcs.objectCrc == null, "bad generation wasn't deleted");
+    gcs.objectCrc = CRC;
     call("PUT", original + "/chunks/0/complete", null).expect(200);
 
     UUID earlierJob;
@@ -249,7 +280,7 @@ public final class ChunkCaptureProbe {
           jobs.claim(latestJob, "test", "a".repeat(64), Instant.now());
           var assignment = StrictJson.parse(json(input.input(job)));
           require(
-              assignment.path("captureSession").path("frameCount").asInt() == 12,
+              assignment.path("captureSession").path("frameCount").asInt() == FRAME_COUNT,
               "manifest missing");
           require(
               assignment
@@ -319,7 +350,13 @@ public final class ChunkCaptureProbe {
 
     String replaced = start(path, UUID.randomUUID().toString());
     String expiring = start(path, UUID.randomUUID().toString());
-    call("POST", path + "/" + replaced + "/chunks/0", RESERVE).expect(409);
+    require(
+        call("POST", path + "/" + replaced + "/chunks/0", RESERVE)
+            .expect(409)
+            .path("code")
+            .asText()
+            .equals("CAPTURE_SUPERSEDED"),
+        "replacement not identified");
     db.update(
         "UPDATE capture_sessions SET updated_at=? WHERE session_id=?",
         Timestamp.from(Instant.now().minusSeconds(90_000)),
@@ -342,6 +379,13 @@ public final class ChunkCaptureProbe {
     call("DELETE", cancel, null).expect(204);
     call("DELETE", cancel, null).expect(204);
     require(
+        call("PUT", cancel + "/chunks/0/complete", null)
+            .expect(409)
+            .path("code")
+            .asText()
+            .equals("UPLOAD_SESSION_CANCELLED"),
+        "cancellation not identified");
+    require(
         db.queryForObject(
                 "SELECT current_space_version FROM listings WHERE listing_id=?",
                 Integer.class,
@@ -350,11 +394,146 @@ public final class ChunkCaptureProbe {
         "new captures cleared the published space");
 
     String quota = path + "/" + start(path, UUID.randomUUID().toString());
-    String full = json(Map.of("byteSize", MAX_CHUNK_BYTES, "sha256", HASH));
+    String full = json(Map.of("byteSize", MAX_CHUNK_BYTES, "sha256", HASH, "crc32c", CRC));
     for (int index = 0; index < 44; index++)
       call("POST", quota + "/chunks/" + index, full).expect(200);
     call("POST", quota + "/chunks/44", full).expect(413);
     cleanup.clean();
+  }
+
+  UUID draft(JdbcTemplate db) throws Exception {
+    String key = UUID.randomUUID().toString();
+    String drafts = "/api/listings/drafts";
+    var draft = call("POST", drafts, token, null, key).expect(201);
+    String id = draft.path("listingId").asText();
+    require(
+        call("POST", drafts, token, null, key).expect(201).path("listingId").asText().equals(id),
+        "draft duplicated");
+    require(draft.path("status").asText().equals("DRAFT"), "not a draft");
+    String path = "/api/listings/" + id;
+    var view = call("GET", path, null).expect(200);
+    require(
+        view.path("area").isNull()
+            && view.path("price").isNull()
+            && view.path("location").isNull()
+            && view.path("roomType").isNull(),
+        "draft contains placeholder values");
+    call("GET", path, outsider, null, null).expect(404);
+    require(
+        db.queryForObject(
+            "SELECT rental_options IS NULL FROM listings WHERE listing_id=?",
+            Boolean.class,
+            UUID.fromString(id)),
+        "draft stored placeholder options");
+    return UUID.fromString(id);
+  }
+
+  void fillDraft(JdbcTemplate db) throws Exception {
+    UUID id = draft(db);
+    String path = "/api/listings/" + id;
+    var payload =
+        json(
+            Map.of(
+                "location",
+                "Test Road 1",
+                "latitude",
+                37.5,
+                "longitude",
+                127,
+                "dealType",
+                "MONTHLY",
+                "price",
+                Map.of("deposit", 100, "monthly", 30),
+                "area",
+                85,
+                "roomType",
+                "ONE_ROOM",
+                "rentalOptions",
+                List.of()));
+    var patch =
+        HttpRequest.newBuilder(URI.create(base + path))
+            .header("Authorization", "Bearer " + token)
+            .header("Content-Type", "application/json")
+            .header("If-Match", "\"1\"")
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(payload))
+            .build();
+    var response = HTTP.send(patch, HttpResponse.BodyHandlers.ofString());
+    var view = new Response(response.statusCode(), StrictJson.parse(response.body())).expect(200);
+    require(
+        view.path("area").asInt() == 85 && view.path("price").path("monthly").asInt() == 30,
+        "draft values were not saved");
+    require(call("GET", path, outsider, null, null).expect(404).isObject(), "draft was public");
+  }
+
+  static void legacyZip(CaptureZipReader validator) throws Exception {
+    var path = Files.createTempFile("dulleobang-room-3813", ".zip");
+    try {
+      var poses =
+          IntStream.range(0, FRAME_COUNT)
+              .mapToObj(
+                  i ->
+                      Map.of(
+                          "frameId",
+                          i,
+                          "ts",
+                          i / 24.0,
+                          "tracking",
+                          "normal",
+                          "width",
+                          32,
+                          "height",
+                          24,
+                          "K",
+                          List.of(12, 0, 0, 0, 12, 0, 16, 12, 1),
+                          "T_wc",
+                          CaptureCoordinates.identity()))
+              .toList();
+      var meta =
+          Map.of(
+              "captureId",
+              UUID.randomUUID(),
+              "kind",
+              "room",
+              "arSdk",
+              "ARKit",
+              "coordinate",
+              "arkit_world; meters; y-up; right-handed",
+              "frameCount",
+              FRAME_COUNT,
+              "imageOrientation",
+              "sensor_native_landscape (not rotated; K matches the JPG)",
+              "createdAt",
+              "2026-12-09T00:00:00Z",
+              "colorSize",
+              List.of(32, 24),
+              "resumed",
+              List.of(Map.of("atFrame", 1840)));
+      try (var zip = new ZipOutputStream(Files.newOutputStream(path))) {
+        zipEntry(zip, "meta.json", json(meta).getBytes(StandardCharsets.UTF_8));
+        zipEntry(zip, "poses.json", json(poses).getBytes(StandardCharsets.UTF_8));
+        var buffer = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(
+            new java.awt.image.BufferedImage(32, 24, java.awt.image.BufferedImage.TYPE_INT_RGB),
+            "jpeg",
+            buffer);
+        byte[] image = buffer.toByteArray();
+        for (int index = 0; index < FRAME_COUNT; index++) {
+          zipEntry(zip, "frames/" + index + ".jpg", image);
+          zipEntry(zip, "extras/" + index + ".txt", new byte[] {1});
+        }
+      }
+      try (var prepared = validator.prepare(path, true)) {
+        require(prepared.files().size() == FRAME_COUNT + 1, "large room ZIP lost frames");
+      }
+    } finally {
+      Files.deleteIfExists(path);
+    }
+  }
+
+  private static void zipEntry(ZipOutputStream zip, String name, byte[] bytes) throws Exception {
+    zip.putNextEntry(new ZipEntry(name));
+    zip.write(bytes);
+    zip.closeEntry();
   }
 
   public static void main(String[] args) throws Exception {
@@ -363,7 +542,6 @@ public final class ChunkCaptureProbe {
             .run("--server.port=0", "--dulleobang.scheduler.enabled=false")) {
       var db = context.getBean(JdbcTemplate.class);
       var issuer = context.getBean(JwtTokenIssuer.class);
-      var listing = UUID.randomUUID();
       String[] tokens = new String[2];
       for (int i = 0; i < tokens.length; i++) {
         UUID user = UUID.randomUUID(), session = UUID.randomUUID();
@@ -374,22 +552,23 @@ public final class ChunkCaptureProbe {
             user,
             Timestamp.from(Instant.now().plusSeconds(3600)));
         tokens[i] = issuer.access(user, session);
-        if (i == 0)
-          db.update("INSERT INTO listings(listing_id,owner_id) VALUES (?,?)", listing, user);
       }
       int port = ((ServletWebServerApplicationContext) context).getWebServer().getPort();
-      new ChunkCaptureProbe(port, tokens[0], tokens[1])
-          .sessions(
-              "/api/listings/" + listing + "/capture-sessions",
-              listing,
-              context.getBean(FakeGcs.class),
-              db,
-              context.getBean(JobRepository.class),
-              context.getBean(JobInputService.class),
-              context.getBean(SpaceResultRepository.class),
-              context.getBean(JobAccessService.class),
-              new TransactionTemplate(context.getBean(PlatformTransactionManager.class)),
-              context.getBean(ChunkCaptureCleanup.class));
+      var probe = new ChunkCaptureProbe(port, tokens[0], tokens[1]);
+      var listing = probe.draft(db);
+      probe.fillDraft(db);
+      legacyZip(context.getBean(CaptureZipReader.class));
+      probe.sessions(
+          "/api/listings/" + listing + "/capture-sessions",
+          listing,
+          context.getBean(FakeGcs.class),
+          db,
+          context.getBean(JobRepository.class),
+          context.getBean(JobInputService.class),
+          context.getBean(SpaceResultRepository.class),
+          context.getBean(JobAccessService.class),
+          new TransactionTemplate(context.getBean(PlatformTransactionManager.class)),
+          context.getBean(ChunkCaptureCleanup.class));
       System.out.println("CHUNK_CAPTURE_PROBE=OK");
     }
   }

@@ -2,6 +2,7 @@ package com.dulleobang.infrastructure.capture;
 
 import static com.dulleobang.infrastructure.capture.ZipDirectoryValidator.fail;
 
+import com.dulleobang.capture.domain.CaptureLimits;
 import java.io.*;
 import java.nio.*;
 
@@ -11,9 +12,10 @@ final class ZipEndReader {
 
   record Directory(int count, long offset, long length) {}
 
-  static Directory read(RandomAccessFile file) throws IOException {
+  static Directory read(RandomAccessFile file, boolean room) throws IOException {
     long size = file.length();
-    if (size > 2L * 1024 * 1024 * 1024) fail(413, "CAPTURE_ZIP_TOO_LARGE");
+    if (size > (room ? CaptureLimits.MAX_ROOM_ZIP_BYTES : CaptureLimits.MAX_FURNITURE_ZIP_BYTES))
+      fail(413, "CAPTURE_ZIP_TOO_LARGE");
     int tail = (int) Math.min(size, 65557);
     byte[] bytes = new byte[tail];
     file.seek(size - tail);
@@ -23,7 +25,8 @@ final class ZipEndReader {
     if (position < 0 || end.getShort(position + 4) != 0 || end.getShort(position + 6) != 0)
       fail(422, "INVALID_CAPTURE_ZIP");
     int count = Short.toUnsignedInt(end.getShort(position + 10));
-    if (count > 7000) fail(413, "CAPTURE_ZIP_TOO_LARGE");
+    if (count > (room ? CaptureLimits.MAX_ROOM_ZIP_ENTRIES : 7000))
+      fail(413, "CAPTURE_ZIP_TOO_LARGE");
     if (count != Short.toUnsignedInt(end.getShort(position + 8))) fail(422, "INVALID_CAPTURE_ZIP");
     long offset = Integer.toUnsignedLong(end.getInt(position + 16));
     long length = Integer.toUnsignedLong(end.getInt(position + 12));

@@ -57,6 +57,23 @@ public class ListingCommandService {
     this.jobs = jobs;
   }
 
+  public StoredResponse createDraft(UUID actor, String key) {
+    return idempotency.execute(
+        actor.toString(),
+        "POST",
+        "/api/listings/drafts",
+        key,
+        "{}",
+        () -> {
+          UUID id = UUID.randomUUID();
+          repository.createDraft(id, actor, clock.instant());
+          return new StoredResponse(
+              201,
+              StrictJson.stringify(Map.of("listingId", id, "status", "DRAFT")),
+              Map.of("Location", "/api/listings/" + id, "ETag", "\"1\""));
+        });
+  }
+
   public StoredResponse create(UUID actor, String key, ListingCreateRequest request) {
     var input = mobileInput.convert(request);
     contracts.validate("ListingCreate", StrictJson.stringify(input));
@@ -119,7 +136,8 @@ public class ListingCommandService {
     if (item.status().equals("ARCHIVED") && status.equals("PUBLISHED"))
       throw new ApiException(409, "INVALID_STATE");
     if (status.equals("PUBLISHED")
-        && (item.fields().path("currentSpaceVersion").isNull()
+        && (!fields.readyForPublication(item.fields())
+            || item.fields().path("currentSpaceVersion").isNull()
             || repository.photoIds(id).isEmpty()))
       throw new ApiException(409, "PUBLICATION_REQUIREMENTS_NOT_MET");
     if (status.equals("ARCHIVED") && !item.fields().path("activeJobId").isNull())

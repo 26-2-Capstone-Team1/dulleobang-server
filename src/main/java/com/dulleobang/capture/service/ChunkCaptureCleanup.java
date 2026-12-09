@@ -45,7 +45,7 @@ public class ChunkCaptureCleanup {
       if (value.isEmpty()) continue;
       var session = value.orElseThrow();
       if (Set.of("OPEN", "COMPLETE", "PROCESSING").contains(session.status()))
-        sessions.move(id, session.status(), "CANCELLED", now);
+        sessions.cancel(id, session.status(), "LISTING_DELETED", now);
       sessions.schedule(session, now, now);
     }
   }

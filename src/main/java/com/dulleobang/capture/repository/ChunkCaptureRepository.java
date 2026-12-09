@@ -50,7 +50,8 @@ public class ChunkCaptureRepository {
                     rs.getTimestamp("updated_at").toInstant(),
                     rs.getObject("chunk_count", Integer.class),
                     rs.getObject("frame_count", Integer.class),
-                    rs.getLong("reserved_bytes")),
+                    rs.getLong("reserved_bytes"),
+                    rs.getString("cancel_reason")),
             id)
         .stream()
         .findFirst();
@@ -64,6 +65,7 @@ public class ChunkCaptureRepository {
                 rs.getInt("chunk_index"),
                 rs.getLong("byte_size"),
                 rs.getString("sha256"),
+                rs.getString("crc32c"),
                 rs.getObject("generation", Long.class)),
         session);
   }
@@ -77,6 +79,7 @@ public class ChunkCaptureRepository {
                     index,
                     rs.getLong("byte_size"),
                     rs.getString("sha256"),
+                    rs.getString("crc32c"),
                     rs.getObject("generation", Long.class)),
             session,
             index)
@@ -84,13 +87,15 @@ public class ChunkCaptureRepository {
         .findFirst();
   }
 
-  public void reserve(UUID session, int index, long bytes, String sha) {
+  public void reserve(UUID session, int index, long bytes, String sha, String crc32c) {
     jdbc.update(
-        "INSERT INTO capture_chunks(session_id,chunk_index,byte_size,sha256) VALUES(?,?,?,?)",
+        "INSERT INTO capture_chunks(session_id,chunk_index,byte_size,sha256,crc32c)"
+            + " VALUES(?,?,?,?,?)",
         session,
         index,
         bytes,
-        sha);
+        sha,
+        crc32c);
     jdbc.update(
         "UPDATE capture_sessions SET reserved_bytes=reserved_bytes+? WHERE session_id=? AND"
             + " status='OPEN'",
@@ -145,6 +150,29 @@ public class ChunkCaptureRepository {
             session,
             from)
         == 1;
+  }
+
+  public boolean cancel(UUID session, String from, String reason, Instant now) {
+    return jdbc.update(
+            """
+            UPDATE capture_sessions SET status='CANCELLED',cancel_reason=?,updated_at=?,closed_at=?
+            WHERE session_id=? AND status=?
+            """,
+            reason,
+            Timestamp.from(now),
+            Timestamp.from(now),
+            session,
+            from)
+        == 1;
+  }
+
+  public void initializeChecksum(UUID session, int index, String crc32c) {
+    jdbc.update(
+        "UPDATE capture_chunks SET crc32c=? WHERE session_id=? AND chunk_index=? AND crc32c IS"
+            + " NULL",
+        crc32c,
+        session,
+        index);
   }
 
   public List<UUID> openForListing(UUID listing) {

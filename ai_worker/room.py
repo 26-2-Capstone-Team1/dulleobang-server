@@ -18,11 +18,14 @@ import httpx
 
 from .engine import download, extract
 from .execution import ENGINE_TIMEOUT_SECONDS, run_engine
-from .failures import EngineDependencyError, InvalidEngineData, retryable_status
+from .failures import EngineDependencyError, InvalidCapture, InvalidEngineData, retryable_status
 from .publication import publish
 
 MAX_CHUNK_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 6_000_000_000
+MIN_ROOM_FRAMES = 30
+MAX_ROOM_FRAMES = 6000
+MAX_ROOM_ZIP_ENTRIES = 20_000
 
 
 @contextmanager
@@ -74,7 +77,7 @@ def manifest_for(value):
         session = value["captureSession"]
         UUID(session["sessionId"])
         parts, count, frames = session["chunks"], session["chunkCount"], session["frameCount"]
-        if type(count) is not int or type(frames) is not int or not 1 <= count <= 60 or frames <= 0:
+        if type(count) is not int or type(frames) is not int or not 1 <= count <= 60 or not MIN_ROOM_FRAMES <= frames <= MAX_ROOM_FRAMES:
             raise ValueError("Invalid capture totals")
         if len(parts) != count or [p["index"] for p in parts] != list(range(count)):
             raise ValueError("Incomplete ordered chunk list")
@@ -170,7 +173,7 @@ def legacy_input(client, directory, check):
     archive = directory / "capture.zip"
     try:
         download(data["archive"], archive, check=check)
-        capture = extract(archive,directory/"extracted")
+        capture = extract(archive, directory / "extracted", max_entries=MAX_ROOM_ZIP_ENTRIES)
         meta_path = capture/"meta.json"
         meta=json.loads(meta_path.read_text(encoding="utf-8"))
         if meta.get("kind")!="room":
@@ -182,10 +185,36 @@ def legacy_input(client, directory, check):
         raise InvalidEngineData("유효하지 않은 방 촬영 ZIP입니다. 다시 촬영해 주세요.") from error
 
 
+def validate_resume(capture):
+    try:
+        metadata = json.loads((capture / "meta.json").read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise ValueError("Expected capture metadata")
+        if "resumed" not in metadata:
+            return metadata
+        resumes = metadata["resumed"]
+        poses = json.loads((capture / "poses.json").read_text(encoding="utf-8"))
+        if not isinstance(resumes, list) or len(resumes) >= len(poses):
+            raise ValueError("Invalid resume boundaries")
+        frame_ids = {pose["frameId"] for pose in poses[1:]}
+        last = -1
+        for boundary in resumes:
+            if not isinstance(boundary, dict) or boundary.keys() != {"atFrame"}:
+                raise ValueError("Expected atFrame")
+            frame = boundary["atFrame"]
+            if type(frame) is not int or frame <= last or frame not in frame_ids:
+                raise ValueError("Invalid atFrame")
+            last = frame
+        return metadata
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise InvalidCapture("Invalid resumed capture metadata") from error
+
+
 def run_attempt(args, client, directory, output, started):
     from .pr2 import convert_export
 
-    name = "capture_" + UUID(client.assignment["input"]["captureId"]).hex[:8]
+    capture_id = UUID(client.assignment["input"]["captureId"])
+    name = "capture_" + capture_id.hex[:8]
     art = Path(os.environ.get("ART", "/data/indoor-ai-poc")).resolve()
     repo = args.pr2_repo.resolve()
     environment = {**os.environ, "ART":str(art), "PYTHONPATH":str(repo)}
@@ -213,6 +242,12 @@ def run_attempt(args, client, directory, output, started):
                 if "captureSession" in client.assignment["input"]:
                     capture, merge = merged_input(client,directory,check)
                     run(merge,"merge")
+                    metadata = validate_resume(capture)
+                    frame_count = client.assignment["input"]["captureSession"]["frameCount"]
+                    if type(metadata.get("frameCount")) is not int or metadata["frameCount"] != frame_count:
+                        raise InvalidCapture("Room metadata frame count does not match the capture session")
+                    metadata["captureId"] = str(capture_id)
+                    (capture / "meta.json").write_text(json.dumps(metadata), encoding="utf-8")
                 else:
                     capture = legacy_input(client,directory,check)
                 client.update_progress(5,"RECONSTRUCTING")
@@ -222,6 +257,10 @@ def run_attempt(args, client, directory, output, started):
                 client.update_progress(96,"UPLOADING")
                 publish(client,output)
                 published=True
+            except InvalidEngineData as error:
+                if isinstance(error, InvalidCapture) or "captureSession" not in client.assignment["input"]:
+                    raise
+                raise InvalidCapture("Invalid chunked room capture") from error
             finally:
                 try:
                     with (directory/"cleanup.log").open("wb") as log:

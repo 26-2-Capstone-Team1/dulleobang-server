@@ -33,6 +33,12 @@ public class ListingController {
     this.input = input;
   }
 
+  @PostMapping("/api/listings/drafts")
+  public ResponseEntity<String> createDraft(
+      Principal actor, @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return HttpResponses.stored(command.createDraft(userId(actor), key));
+  }
+
   @PostMapping("/api/listings")
   public ResponseEntity<ListingResponse> create(
       Principal actor,

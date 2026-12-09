@@ -1,5 +1,6 @@
 package com.dulleobang.upload.validation;
 
+import com.dulleobang.capture.domain.CaptureLimits;
 import com.dulleobang.common.exception.ApiException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -66,8 +67,9 @@ public class UploadFileClassifier {
     if (capture) {
       long images = count(files, "IMAGE");
       require(
-          images >= (room ? 30 : 12)
-              && images <= (room ? 1000 : 300)
+          images >= (room ? CaptureLimits.MIN_ROOM_FRAMES : 12)
+              && images
+                  <= (room ? CaptureLimits.MAX_ROOM_FRAMES : CaptureLimits.MAX_FURNITURE_FRAMES)
               && count(files, "CAMERA_MANIFEST") == 1,
           "INVALID_CAPTURE_FILES");
       for (String role : List.of("DEPTH", "CONFIDENCE"))

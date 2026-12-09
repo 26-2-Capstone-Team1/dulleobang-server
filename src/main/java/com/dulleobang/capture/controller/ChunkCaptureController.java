@@ -43,7 +43,7 @@ public class ChunkCaptureController {
   }
 
   @PostMapping("/{sid}/chunks/{index}")
-  public Map<String, Object> grant(
+  public ResponseEntity<Map<String, Object>> grant(
       Principal actor,
       @PathVariable UUID listing,
       @PathVariable UUID sid,
@@ -53,8 +53,17 @@ public class ChunkCaptureController {
     var request = input.readMobile(body, type, "CaptureChunkReservation");
     var size = request.path("byteSize");
     if (!size.canConvertToLong()) throw new ApiException(413, "CAPTURE_CHUNK_TOO_LARGE");
-    return sessions.grant(
-        actor(actor), listing, sid, index, size.longValue(), request.path("sha256").asText());
+    return ResponseEntity.ok()
+        .header("Cache-Control", "no-store")
+        .body(
+            sessions.grant(
+                actor(actor),
+                listing,
+                sid,
+                index,
+                size.longValue(),
+                request.path("sha256").asText(),
+                request.path("crc32c").asText()));
   }
 
   @PutMapping("/{sid}/chunks/{index}/complete")

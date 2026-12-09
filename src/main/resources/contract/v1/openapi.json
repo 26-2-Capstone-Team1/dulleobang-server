@@ -1841,7 +1841,7 @@
       "post": {
         "operationId": "createUploadSession",
         "summary": "업로드 세션 생성",
-        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~1000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일3003,세션5GiB. 서명PUT은binary원문.",
+        "description": "권한: 대상 소유자. 매물/가구 소유자 또는 본인 USER. 실내 IMAGE30~6000+manifest1, 선택 PNG16 깊이·PNG8 신뢰도 각각0 또는 이미지수, RoomPlan JSON각0~1. 사진1~30, 인증사진1. 최대파일18003,세션5GiB. 서명PUT은binary원문.",
         "tags": [
           "파일·촬영"
         ],
@@ -10522,7 +10522,7 @@
       },
       "UploadSessionCreate": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~6000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "purpose": {
             "type": "string",
@@ -10552,7 +10552,7 @@
               "$ref": "#/components/schemas/UploadFileInput"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -10748,7 +10748,7 @@
       },
       "UploadSession": {
         "type": "object",
-        "description": "ROOM_CAPTURE: IMAGE30~1000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
+        "description": "ROOM_CAPTURE: IMAGE30~6000, CAMERA_MANIFEST1, 선택 DEPTH/CONFIDENCE 각각0 또는 이미지수, ROOMPLAN/ROOMPLAN_STRUCTURE 각0~1. FURNITURE_CAPTURE는 기존 IMAGE12~300+manifest1. 사진1~30; 인증 USER JPEG/PNG정확히1. JSON10MiB, 이미지20MiB, 총5GiB.",
         "properties": {
           "uploadSessionId": {
             "type": "string",
@@ -10793,7 +10793,7 @@
               "$ref": "#/components/schemas/UploadFile"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           },
           "expiresAt": {
@@ -11048,7 +11048,7 @@
               "$ref": "#/components/schemas/UploadGrant"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -11347,7 +11347,7 @@
               "description": "UUID 문자열. 리소스 종류는 참조 대상과 일치해야 합니다."
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": "",
             "uniqueItems": true
           }
@@ -11374,7 +11374,7 @@
               "$ref": "#/components/schemas/UploadGrant"
             },
             "minItems": 1,
-            "maxItems": 3003,
+            "maxItems": 18003,
             "description": ""
           }
         },
@@ -11498,7 +11498,7 @@
               "$ref": "#/components/schemas/AssetRef"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "latestJobId": {
@@ -11896,7 +11896,7 @@
               "$ref": "#/components/schemas/CameraFrame"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "roomPlanToWorld": {
@@ -15005,7 +15005,8 @@
               "INVALID_ARTIFACT",
               "WORKER_TIMEOUT",
               "DEPENDENCY_UNAVAILABLE",
-              "INTERNAL_ERROR"
+              "INTERNAL_ERROR",
+              "INVALID_CAPTURE"
             ],
             "description": ""
           },
@@ -15493,7 +15494,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 12,
-            "maxItems": 1000,
+            "maxItems": 6000,
             "description": ""
           },
           "measuredDimensions": {
@@ -15512,7 +15513,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 0,
-            "maxItems": 1000
+            "maxItems": 6000
           },
           "confidences": {
             "type": "array",
@@ -15520,7 +15521,7 @@
               "$ref": "#/components/schemas/DownloadGrant"
             },
             "minItems": 0,
-            "maxItems": 1000
+            "maxItems": 6000
           },
           "roomplan": {
             "anyOf": [

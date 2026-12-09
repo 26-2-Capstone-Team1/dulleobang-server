@@ -28,6 +28,11 @@ record ListingSearchSql(String suffix, MapSqlParameterSource parameters) {
       sort = q.getOrDefault("sort", "LATEST").toString();
     } else {
       conditions.add("owner_id = :owner");
+      // Incomplete capture drafts are opened directly by ID until the registration form is saved.
+      conditions.add(
+          "(status <> 'DRAFT' OR (road_address IS NOT NULL AND lease_type IS NOT NULL AND"
+              + " exclusive_area IS NOT NULL AND room_type IS NOT NULL AND rental_options IS NOT"
+              + " NULL))");
       params.addValue("owner", owner);
       equality(q, "status", "status", conditions, params);
     }
