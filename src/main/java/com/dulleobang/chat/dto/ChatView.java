@@ -8,6 +8,6 @@ public record ChatView(
     ChatRoom room,
     JsonNode listing,
     Map<String, Object> counterpart,
-    List<ChatMessage> messages,
-    long readMark,
+    ChatMessage lastMessage,
+    long unreadCount,
     boolean live) {}

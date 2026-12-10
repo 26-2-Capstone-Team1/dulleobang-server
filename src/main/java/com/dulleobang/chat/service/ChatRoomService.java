@@ -76,7 +76,7 @@ public class ChatRoomService {
                       });
               return new StoredResponse(
                   existing.isPresent() ? 200 : 201,
-                  StrictJson.stringify(views.room(actor, room, false, mobile)),
+                  StrictJson.stringify(views.detail(actor, room, mobile)),
                   Map.of("Location", "/api/chat/" + room.id()));
             }));
   }
@@ -89,7 +89,7 @@ public class ChatRoomService {
         q,
         repository.rooms(actor),
         r -> r.id().toString(),
-        r -> views.room(actor, r, true, mobile),
+        r -> views.summary(actor, r, mobile),
         aggregate);
   }
 }

@@ -10,6 +10,8 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class ChatRepository {
+  public record Activity(ChatMessage latest, long unreadCount) {}
+
   private final JdbcTemplate jdbc;
 
   public ChatRepository(JdbcTemplate jdbc) {
@@ -73,6 +75,32 @@ public class ChatRepository {
   public List<ChatMessage> messages(UUID chat) {
     return jdbc.query(
         "SELECT * FROM chat_messages WHERE chat_id=? ORDER BY sequence DESC", message, chat);
+  }
+
+  public Activity activity(UUID chat, UUID actor) {
+    return jdbc
+        .query(
+            """
+            SELECT latest.*, (
+              SELECT count(*)
+              FROM chat_messages AS unread
+              WHERE unread.chat_id = latest.chat_id AND unread.sender_id <> ?
+                AND unread.sequence > COALESCE(
+                  (SELECT last_sequence FROM chat_reads
+                   WHERE chat_id = latest.chat_id AND user_id = ?),
+                  0)
+            ) AS unread_count
+            FROM (
+              SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY sequence DESC LIMIT 1
+            ) AS latest
+            """,
+            (rs, n) -> new Activity(message.mapRow(rs, n), rs.getLong("unread_count")),
+            actor,
+            actor,
+            chat)
+        .stream()
+        .findFirst()
+        .orElse(new Activity(null, 0));
   }
 
   public Optional<ChatMessage> message(UUID id) {

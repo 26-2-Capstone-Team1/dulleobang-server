@@ -31,18 +31,19 @@ public class ChatListingService {
             && !listing.get().deleted()
             && listing.get().status().equals("PUBLISHED")
             && listing.get().owner().equals(room.owner());
-    var value = live ? views.canonical(actor, listing.get(), true) : room.snapshot().deepCopy();
-    if (!live) {
-      value.putNull("thumbnail");
-      value.put("hasSpace", false);
-      value.put(
-          "status",
-          listing.isPresent() && !listing.get().deleted() ? listing.get().status() : "ARCHIVED");
-      value.put("isScrapped", listings.scrapped(actor, room.listing()));
+    if (live) {
+      var value = mobile ? views.response(actor, listing.get(), false, true)
+          : views.canonical(actor, listing.get(), true);
+      return new Snapshot(value, true);
     }
-    if (mobile)
-      value = live ? views.response(actor, listing.get(), false, true) : archived(value, room);
-    return new Snapshot(value, live);
+    var value = room.snapshot().deepCopy();
+    value.putNull("thumbnail");
+    value.put("hasSpace", false);
+    value.put(
+        "status",
+        listing.isPresent() && !listing.get().deleted() ? listing.get().status() : "ARCHIVED");
+    value.put("isScrapped", listings.scrapped(actor, room.listing()));
+    return new Snapshot(mobile ? archived(value, room) : value, false);
   }
 
   private ObjectNode archived(ObjectNode snapshot, ChatRoom room) {

@@ -102,14 +102,14 @@ public class ChatMessageService {
   @Transactional
   public com.fasterxml.jackson.databind.node.ObjectNode detail(
       UUID actor, UUID id, boolean mobile) {
-    var value = views.room(actor, access.owned(actor, id, mobile), false, mobile);
-    var shown = value.path("messages");
-    if (mobile && !shown.isEmpty()) {
-      UUID last = UUID.fromString(shown.get(shown.size() - 1).path("messageId").asText());
-      var message = repository.message(last).orElseThrow();
-      repository.mark(id, actor, message.sequence());
+    var room = access.owned(actor, id, mobile);
+    if (!mobile) return views.detail(actor, room, false);
+
+    var messages = repository.messages(id);
+    if (!messages.isEmpty()) {
+      repository.mark(id, actor, messages.getFirst().sequence());
     }
-    return value;
+    return views.mobileDetail(actor, room, messages, 0);
   }
 
   @Transactional

@@ -24,24 +24,19 @@ public class ChatViewMapper {
   }
 
   public ObjectNode room(
-      UUID actor,
       ChatView view,
       boolean summary,
       boolean mobile,
       List<Map<String, Object>> rendered) {
     var room = view.room();
-    var last = view.messages().isEmpty() ? null : view.messages().get(0);
+    var last = view.lastMessage();
     var value = new LinkedHashMap<String, Object>();
     value.put("chatId", room.id());
     value.put("listing", view.listing());
     value.put("counterpart", view.counterpart());
     value.put("lastMessage", last == null ? null : last.text());
     value.put("lastMessageAt", last == null ? null : ApiTime.format(last.sentAt()));
-    value.put(
-        "unreadCount",
-        view.messages().stream()
-            .filter(m -> !m.sender().equals(actor) && m.sequence() > view.readMark())
-            .count());
+    value.put("unreadCount", view.unreadCount());
     if (!summary) {
       value.put("inquirerId", room.inquirer());
       value.put("ownerId", room.owner());
